@@ -117,6 +117,42 @@ graphics are compiled; see [Tips](#tips) and [Troubleshooting](#troubleshooting)
   its disc's language, English on the USA/Europe disc
   ([docs/languages.md](docs/languages.md)).
 
+## Will my phone run it?
+
+**It is built and tested for a Snapdragon 865 or better. Below that, or on
+a Mali, nobody has played it comfortably yet.** The two devices the project
+tests are Snapdragons; what is said below of other chips is what players'
+logs showed.
+
+- **The least a phone needs:** Android 10 or newer, 8 GB of RAM recommended,
+  and a graphics chip whose driver offers Vulkan with descriptor indexing
+  (the app checks at start-up and says what is missing; the log's `device:`
+  line names it). The slowest chip tested is the Snapdragon 865 (Adreno 650),
+  at 60 FPS.
+- **Below the Snapdragon 865** the game starts if the driver allows and runs at
+  fewer frames, in proportion to how much slower the graphics chip is. The app
+  gives up sun shadows, then the 3D scene's pixels, then frame rate by itself
+  ([below](#on-a-device-we-have-not-tested)), but there is a floor that
+  settings do not lower, and there is no OpenGL version to fall back on: the
+  games draw with Vulkan, and a second renderer is not planned.
+- **Mali.** From the G57 up (Dimensity, Exynos, Tensor, Helio G99) a chip
+  meets the requirements on paper. Mali-G52, G72, G76 and older (Helio G80 to
+  G96, Exynos 9611 and 9820, Kirin 980 and 990) have no descriptor indexing
+  and are refused at start-up. Nobody on the project has a Mali phone, so
+  Mali is fixed from players' logs. So far:
+
+| Phone | What the player saw | Where it stands |
+|---|---|---|
+| Mali-G610 MC6 (Dimensity 8100), driver r32 | Black screen, then "not responding", in Advanced Warfare, Modern Warfare 2 and 3 | The log shows the driver's shader compiler aborting on one of our vertex shaders. We changed it; nobody has confirmed it on a phone, and this row will say so when a player does |
+| Mali-G68 MC5 (Exynos 1380, Galaxy A35), driver r38 | Modern Warfare 2 at 20 to 30 FPS with the scene at 70%, some dark textures | The speed is the chip's: 35 to 43 ms a frame. The dark textures: the phone's own driver fails the app's test picture, which another (community) driver passes; not settled |
+| Mali-G57 MC2 (Helio G99, Galaxy A07), driver r54 | Modern Warfare 3 under 10 FPS | Not playable: the chip has two shader cores, the Galaxy A35's five need 35 to 43 ms a frame |
+
+- **Find out in two minutes:** install the app, start the game, and after a
+  few minutes of play open **Menu → Share performance report**. "The graphics
+  chip N ms a frame" tells you: under 16 ms a frame, 60 FPS is within reach;
+  33 ms, 30 FPS; over 50 ms, it will not be playable. On a Mali, please send
+  it: logs are how a phone nobody here owns gets fixed.
+
 ## Supported devices and what to expect
 
 Two devices are tested by the project, on every release. Nothing else is:
@@ -129,7 +165,7 @@ more.
 | Retroid Pocket Flip 2 (Snapdragon 865, Adreno 650, 60 Hz; the Retroid Pocket 5 has the same chip) | **yes, every release** | 59.5 to 60 FPS |
 | POCO F6 (Snapdragon 8s Gen 3, Adreno 735) | no | 120 FPS by one player's report |
 | Any other Snapdragon (Adreno 6xx, 7xx, 8xx) | no | Unknown. Expect less than a tested device of the same class, and tell us ([below](#on-a-device-we-have-not-tested)) |
-| Mali, Xclipse, PowerVR | no | Unknown; see What you need above |
+| Mali, Xclipse, PowerVR | no | Unknown; see [Will my phone run it?](#will-my-phone-run-it) |
 
 ### On a device we have not tested
 
