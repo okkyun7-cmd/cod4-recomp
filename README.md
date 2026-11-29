@@ -135,9 +135,9 @@ logs showed.
   ([below](#on-a-device-we-have-not-tested)), but there is a floor that
   settings do not lower, and there is no OpenGL version to fall back on: the
   games draw with Vulkan, and a second renderer is not planned.
-- **Mali.** From the G57 up (Dimensity, Exynos, Tensor, Helio G99) a chip
-  meets the requirements on paper. Mali-G52, G72, G76 and older (Helio G80 to
-  G96, Exynos 9611 and 9820, Kirin 980 and 990) have no descriptor indexing
+- **Mali.** From the G57 up (Dimensity, Exynos, Tensor, Helio G96 and G99) a
+  chip meets the requirements on paper. Mali-G52, G72, G76 and older (Helio G80
+  to G95, Exynos 9611 and 9820, Kirin 980 and 990) have no descriptor indexing
   and are refused at start-up. Nobody on the project has a Mali phone, so
   Mali is fixed from players' logs. So far:
 
