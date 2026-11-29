@@ -1,0 +1,46 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Call of Duty 4: Modern Warfare",
+  "wikidata": "Q76255",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "original": {
+    "region": "USA/Europe",
+    "revision": "executable version 1",
+    "serial": "415607E6"
+  },
+  "project": "CoD4 Recompiled",
+  "status": "playable",
+  "targets": [
+    "Android",
+    "Windows"
+  ],
+  "toolchain": "XenonRecomp",
+  "approach": "Static recompilation of the Xbox 360 executables with XenonRecomp, built on the player's own device from their own disc, with a small runtime standing in for the console (Vulkan graphics, audio, controllers)",
+  "maintainers": [
+    {
+      "name": "yassinsolim",
+      "link": "https://github.com/yassinsolim"
+    }
+  ],
+  "links": [
+    {
+      "label": "Discord",
+      "url": "https://yassin.app/discord"
+    },
+    {
+      "label": "Releases",
+      "url": "https://github.com/yassinsolim/cod4-recomp/releases"
+    }
+  ],
+  "help": [
+    "Testing on Mali, Xclipse and PowerVR GPUs (Mali-G57 and newer untested)",
+    "Playing more campaign levels and multiplayer maps (only three levels and two maps checked for more than a few minutes)",
+    "Checking checkpoints on Android and Xbox LIVE invitations (not tested)"
+  ],
+  "notes": "Campaign and multiplayer (System Link, Find Match through the project's own server, bots) run on the AYN Thor and Retroid Pocket Flip 2 at 119 and 60 FPS; expect rough edges, the newest and least played of the older ports. Only the USA/Europe disc is accepted. The Windows build is made with setup\\setup.cmd from your own disc image. Unofficial fan project, no game data in the repository.",
+  "x-executable-sha256": {
+    "default.xex": "f6b848ac4ecf2b12881223e4c3cd63c49ae36e1fadc6f2179428033274602739",
+    "default_mp.xex": "9aae8db5b38f0b394f9052d1ee9c8b1f18038ff86fc5f4110f173f66043a0cc6"
+  }
+}
