@@ -217,6 +217,20 @@ namespace
             const uint32_t id = kernel::NewThreadId();
             pcr = kernel::CreateThreadBlock(id);
             if (!stackBase || !pcr) return false;
+#ifdef WAW_TITLE
+            // The console calls the render driver on hardware thread 4, and
+            // World at War's XAudio (the first one, XDK 7645) depends on it:
+            // it keeps its two frame buffers per processor, allocated for the
+            // processors it was given threads on (sub_82395D00: thread 4
+            // when the title names none, and thread 4 alone, without a
+            // thread, in the system's process), and the callback's thread
+            // mixes the last stage into those of the processor in its KPCR
+            // (sub_823B1CD8, r13+268). Reporting 0 it found none: the frame
+            // was null, its fields were read out of the guest's first page,
+            // and the samples submitted were the buffer's five bytes on,
+            // every float made of the bytes of two.
+            *GuestPtr<uint8_t>(pcr + 268) = 4;   // KPCR.CurrentProcessorNumber
+#endif
             stackTop = (stackBase + kStackSize - 0x100) & ~0xFu;
             return true;
         }
@@ -257,6 +271,14 @@ namespace
 #endif
         for (;;)
         {
+#ifdef MW2_ANDROID
+            // The app is not in front: no frame is mixed until it is again.
+            // The title's callback is guest code a frame, and with the title
+            // held at its frame (VdSwap) it would be the run's last work
+            // (android::WaitWhilePaused). The frames due meanwhile are not
+            // owed: the clock catches up below, as after a stopped process.
+            android::WaitWhilePaused(/*evenOnline=*/true);
+#endif
             uint32_t callback = 0, context = 0;
             {
                 std::unique_lock<std::mutex> guard(g_lock);
@@ -366,7 +388,9 @@ uint32_t apu::audio::RegisterClient(uint32_t callback, uint32_t callbackContext)
         if (c.inUse) continue;
         c.callback = callback;
         c.context = callbackContext;
-#if defined(AW_TITLE) || defined(BO3_TITLE)
+// Black Ops' XAudio2 (XDK 11626) does the same: its callback 8251AEA8 is that
+// load and a branch, and the context is the object (docs/BO1-BRINGUP.md, Sound).
+#if defined(AW_TITLE) || defined(BO3_TITLE) || defined(BO1_TITLE)
         // This XAudio2 (XDK 21256) registers a callback that starts by loading
         // its object from where its argument points (`lwz r3,0(r3)`), and the
         // context it registers is not such a place: what stands there is the

@@ -220,7 +220,7 @@ namespace
     {
 #if defined(BO3_TITLE_ZM)
         return "default_zm.xex";
-#elif defined(MW2_TITLE_MP) || defined(MW3_TITLE_MP) || defined(COD4_TITLE_MP) || defined(AW_TITLE_MP)
+#elif defined(MW2_TITLE_MP) || defined(MW3_TITLE_MP) || defined(COD4_TITLE_MP) || defined(AW_TITLE_MP) || defined(WAW_TITLE_MP) || defined(BO1_TITLE_MP)
         return "default_mp.xex";
 #else
         return "default.xex";
@@ -548,8 +548,21 @@ MW2_NATIVE(void, nativeSurfaceDestroyed)(JNIEnv*, jobject)
 
 MW2_NATIVE(void, nativeSetPaused)(JNIEnv*, jobject, jboolean paused)
 {
-    android::detail::SetPaused(paused == JNI_TRUE);
-    android::audio::SetMuted(paused == JNI_TRUE);
+    // Away: the title and the mixer stop at their next frame, and the
+    // stream pauses. Back: the stream starts first, so the ring is cleared
+    // of what was left in it before the mixer writes the frames of now.
+    if (paused == JNI_TRUE)
+    {
+        android::detail::SetPaused(true);
+        android::audio::SetMuted(true);
+        android::audio::SetPaused(true);
+    }
+    else
+    {
+        android::audio::SetPaused(false);
+        android::audio::SetMuted(false);
+        android::detail::SetPaused(false);
+    }
     // onPause comes before the surface goes, and is all a game left behind
     // another window gets: from here the system may kill it for its memory.
     if (paused == JNI_TRUE) vk::renderer::SaveCaches();

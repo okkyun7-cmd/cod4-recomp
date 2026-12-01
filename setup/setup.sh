@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Builds a game's code for Android from your own disc image, on Linux: what
 # setup\setup.ps1 does on Windows for the Android app, for Modern Warfare 3
-# (the default), Modern Warfare 2 (--game mw2), Call of Duty 4 (--game cod4)
-# and Call of Duty: Advanced Warfare (--game aw, docs/AW-BRINGUP.md).
+# (the default), Modern Warfare 2 (--game mw2), Call of Duty 4 (--game cod4),
+# Call of Duty: Advanced Warfare (--game aw, docs/AW-BRINGUP.md), Call of
+# Duty: World at War (--game waw, docs/WAW-BRINGUP.md) and Call of Duty:
+# Black Ops (--game bo1, docs/BO1-BRINGUP.md).
+# Call of Duty: Ghosts too (--game ghosts, docs/GHOSTS-BRINGUP.md): two discs,
+# as Advanced Warfare, with --iso and --install-iso.
 #
 #   bash setup/setup.sh --game mw2 --iso ~/Downloads/MW2.iso
 #   bash setup/setup.sh --game aw --iso game.iso --install-iso install.iso --dlc ~/41560914
@@ -22,7 +26,7 @@
 #      Android: a package of its own with no screen, out/<game>-game.apk;
 #   5. downloads the published app, and installs both on a phone connected
 #      over USB, if asked (docs/game-library.md).
-# Everything it makes is in the git-ignored out/, mw3/ (mw2/, cod4/, aw/), ppc_*/
+# Everything it makes is in the git-ignored out/, mw3/ (mw2/, cod4/, aw/, waw/), ppc_*/
 # and XenonRecomp/ folders: it contains code made from your copy of the game
 # and is for your own devices only. Never upload or share it.
 # Re-runnable: finished steps are skipped. The Windows game is built by
@@ -154,9 +158,13 @@ sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
 # returns, so a checkout with Windows line endings says the same.
 abi_hash() { tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1; }
 
-case "$GAME" in mw3|mw2|cod4|aw) ;; *) die "--game must be mw3, mw2, cod4 or aw, not '$GAME'" ;; esac
+case "$GAME" in mw3|mw2|cod4|aw|waw|bo1|ghosts) ;; *) die "--game must be mw3, mw2, cod4, aw, waw, bo1 or ghosts, not '$GAME'" ;; esac
 [ "$NO_INSTALL" = 1 ] && { [ "$INSTALL" = 1 ] || [ "$PUSH_ISO" = 1 ]; } && die '--no-install installs and copies nothing; --install and --push-iso do. Choose one.'
-[ -n "$INSTALL_ISO" ] && [ "$GAME" != aw ] && die '--install-iso is for --game aw: the other games have the one disc.'
+# The games that come on two discs, the second an install disc whose content
+# packages go beside the game (Advanced Warfare's way).
+TWO_DISCS=; [ "$GAME" = aw ] && TWO_DISCS=1
+[ "$GAME" = ghosts ] && TWO_DISCS=1
+[ -n "$INSTALL_ISO" ] && [ -z "$TWO_DISCS" ] && die '--install-iso is for --game aw: the other games have the one disc.'
 [ -n "$INSTALL_ISO" ] && [ ! -f "$INSTALL_ISO" ] && die "--install-iso: no file at $INSTALL_ISO"
 # Advanced Warfare's packs are for the game its title update makes, which is
 # built as well; the other games' disc executables read their packs themselves.
@@ -206,6 +214,17 @@ case "$GAME" in
     cod4) GAME_NAME='Call of Duty 4: Modern Warfare'; GUIDE=docs/COD4-BRINGUP.md
          T_sp=(cod4 cod4 'campaign' default ppc_cod4 COD4.toml cod4_switch_tables.toml 76 181 9)
          T_mp=(cod4mp cod4mp 'multiplayer' default_mp ppc_cod4_mp COD4MP.toml cod4mp_switch_tables.toml 77 179 9) ;;
+    waw) GAME_NAME='Call of Duty: World at War'; GUIDE=docs/WAW-BRINGUP.md
+         T_sp=(waw waw 'campaign and Nazi Zombies' default ppc_waw WAW.toml waw_switch_tables.toml 90 265 0)
+         T_mp=(wawmp wawmp 'multiplayer' default_mp ppc_waw_mp WAWMP.toml wawmp_switch_tables.toml 86 244 0) ;;
+    bo1) GAME_NAME='Call of Duty: Black Ops'; GUIDE=docs/BO1-BRINGUP.md
+         T_sp=(bo1 bo1 'campaign and Zombies' default ppc_bo1 BO1.toml bo1_switch_tables.toml 116 190 8)
+         T_mp=(bo1mp bo1mp 'multiplayer' default_mp ppc_bo1_mp BO1MP.toml bo1mp_switch_tables.toml 125 207 8) ;;
+    # The last number: 412 instructions of nine kinds in each executable,
+    # which the configuration steps over (config/GHOSTS.toml, tools/extra_instructions.py).
+    ghosts) GAME_NAME='Call of Duty: Ghosts'; GUIDE=docs/GHOSTS-BRINGUP.md
+         T_sp=(ghosts ghosts 'campaign' default ppc_ghosts GHOSTS.toml ghosts_switch_tables.toml 188 182 412)
+         T_mp=(ghostsmp ghostsmp 'multiplayer and Extinction' default_mp ppc_ghosts_mp GHOSTSMP.toml ghostsmp_switch_tables.toml 209 218 412) ;;
     # The last number: 415 instructions of twelve kinds in each executable,
     # which the configuration steps over (config/AW.toml, tools/extra_instructions.py).
     aw)  GAME_NAME='Call of Duty: Advanced Warfare'; GUIDE=README-AW.md
@@ -259,6 +278,9 @@ check_xex() {
     local rel=$T_DIR/$T_XEX.xex sha want
     case "$GAME" in
         cod4) (cd "$REPO" && python3 tools/check_cod4_xex.py "$rel") ;;
+        waw)  (cd "$REPO" && python3 tools/check_waw_xex.py "$rel") ;;
+        bo1)  (cd "$REPO" && python3 tools/check_bo1_xex.py "$rel") ;;
+        ghosts) (cd "$REPO" && python3 tools/check_ghosts_xex.py "$rel") ;;
         aw)   (cd "$REPO" && python3 tools/check_aw_xex.py "$rel") ;;
         mw3)  (cd "$REPO" && python3 tools/check_mw3_xex.py "$rel") ;;
         mw2)  sha=$(sha256_of "$REPO/$rel"); want=MW2_SHA_$T_XEX
@@ -445,6 +467,16 @@ INSTALL_PACKAGES=(41560914051BF3C0 4156091407406280)
 # into the git-ignored aw/languages, and pushed into the game folder.
 LANGUAGE_FOLDER=$REPO/aw/languages
 LANGUAGES=(french german italian polish portuguese russian spanish spanishna)
+INSTALL_PATH=content/0000000000000000/41560914/00000002/
+INSTALL_WHAT='the two content packages'; INSTALL_SIZE='4 GB'
+# Ghosts' install disc has the one package (docs/GHOSTS-BRINGUP.md).
+if [ "$GAME" = ghosts ]; then
+    INSTALL_FOLDER=$REPO/ghosts/install
+    INSTALL_PACKAGES=(8C7CB7BEC20F69AFB35D9D2461CD7C528BD1714141)
+    INSTALL_PATH=content/0000000000000000/415608FC/00000002/
+    INSTALL_WHAT='the content package'; INSTALL_SIZE='2 GB'
+    LANGUAGE_FOLDER=$REPO/ghosts/languages
+fi
 missing_install_packages() {
     local p
     for p in "${INSTALL_PACKAGES[@]}"; do [ -n "$(find "$INSTALL_FOLDER" -type f -name "$p" 2> /dev/null)" ] || echo "$p"; done
@@ -458,7 +490,7 @@ mkdir -p "$TC" "$DL" "$OUT" "$LOGS"
 # the phone: the packs (Advanced Warfare's install disc's two among them are
 # left out, aw/install has them) and Advanced Warfare's title update's package.
 DLC_ROOT=; DLC_UPDATE=; DLC_FILES=()
-case "$GAME" in aw) DLC_TITLE=41560914 ;; cod4) DLC_TITLE=415607E6 ;; mw2) DLC_TITLE=41560817 ;; *) DLC_TITLE=415608CB ;; esac
+case "$GAME" in aw) DLC_TITLE=41560914 ;; cod4) DLC_TITLE=415607E6 ;; waw) DLC_TITLE=4156081C ;; bo1) DLC_TITLE=41560855 ;; mw2) DLC_TITLE=41560817 ;; ghosts) DLC_TITLE=415608FC ;; *) DLC_TITLE=415608CB ;; esac
 if [ -n "$DLC" ]; then
     step 'look at the downloadable content (read-only)'
     listing=$(cd "$REPO" && PYTHONUTF8=1 python3 tools/aw_dlc.py "$DLC" --title "$DLC_TITLE") || die "could not read $DLC"
@@ -569,20 +601,20 @@ for key in sp mp; do
     # Advanced Warfare's two discs both hold a default.xex, and the install
     # disc's is the installer: the images given the other way round are
     # taken the right way round rather than refused.
-    if [ "$GAME" = aw ] && [ -n "$INSTALL_ISO" ]; then
+    if [ -n "$TWO_DISCS" ] && [ -n "$INSTALL_ISO" ]; then
         warn "$(basename "$ISO") is not the game disc: trying the two images the other way round."
         swapped=$ISO; ISO=$INSTALL_ISO; INSTALL_ISO=$swapped
         if xex_from_iso; then note "--iso is $(basename "$ISO") (the game disc), --install-iso is $(basename "$INSTALL_ISO")."; continue; fi
     fi
-    if [ "$GAME" = aw ]; then
-        die "$T_XEX.xex on $(basename "$ISO") is not the one this port supports. Advanced Warfare has two discs: --iso takes the game disc's image and --install-iso the install disc's (whichever your copies are numbered). If that is how you gave them, your disc is a pressing this port has not been made for (it is for the USA/Europe disc)."
+    if [ -n "$TWO_DISCS" ]; then
+        die "$T_XEX.xex on $(basename "$ISO") is not the one this port supports. $GAME_NAME has two discs: --iso takes the game disc's image and --install-iso the install disc's (whichever your copies are numbered). If that is how you gave them, your disc is a pressing this port has not been made for (it is for the USA/Europe disc)."
     fi
     die "$T_XEX.xex on $(basename "$ISO") is not a disc build this port supports. The app holds the campaign and the multiplayer, and needs both executables to be."
 done
 
 if [ -n "$INSTALL_ISO" ] && [ -n "$(missing_install_packages)" ]; then
-    step "copy the two content packages from the install disc's image (read-only; 4 GB)"
-    (cd "$REPO" && logged extract_install_packages.log python3 tools/xdvdfs.py "$INSTALL_ISO" "$INSTALL_FOLDER" content/0000000000000000/41560914/00000002/)
+    step "copy $INSTALL_WHAT from the install disc's image (read-only; $INSTALL_SIZE)"
+    (cd "$REPO" && logged extract_install_packages.log python3 tools/xdvdfs.py "$INSTALL_ISO" "$INSTALL_FOLDER" "$INSTALL_PATH")
     missing=$(missing_install_packages | paste -sd' ')
     [ -z "$missing" ] || die "that image has no package $missing: is it $GAME_NAME's install disc?"
 fi
@@ -672,7 +704,7 @@ for key in "${KEYS[@]}"; do
         # analyser does not recognise. Theirs alone: the other games' tables
         # are part of what their game code is checked against, and stay as
         # the analyser writes them.
-        case "$GAME" in cod4|aw) logged "${T_NAME}_intext_tables.log" python3 tools/intext_switch_tables.py ;; esac
+        case "$GAME" in cod4|aw|waw|bo1|ghosts) logged "${T_NAME}_intext_tables.log" python3 tools/intext_switch_tables.py ;; esac
         # XenonRecomp crashes, rather than complaining, when its output directory is missing.
         # The tree of the run before is kept beside it until this one is
         # whole, to tell which files come out as they were; a tree without
@@ -789,6 +821,7 @@ if [ -n "$abi_url" ] && wanted=$(curl -fsSL --retry 3 "$abi_url" | tr -d '\r' | 
 fi
 
 BUILD_APP=$DEV
+case "$GAME" in waw|bo1|ghosts) BUILD_APP=1 ;; esac   # World at War, Black Ops and Ghosts have no published app
 if [ "$GAME_ONLY" = 0 ] && [ "$BUILD_APP" = 0 ]; then
     step "the published app (github.com/$RELEASE_REPO, latest release)"
     read -r app_name app_size app_url < <(awk -v name="$GAME-recomp-$RELEASE_TAG.apk" '$1 == name' <<< "$RELEASE") || true
@@ -808,7 +841,7 @@ fi
 if [ "$BUILD_APP" = 1 ]; then
     step 'libadrenotools, the bundled Turnip driver and the camouflage pack (android/fetch_deps.sh)'
     logged fetch_deps.log bash android/fetch_deps.sh
-    case "$GAME" in mw2) variant=mw2Tu0 ;; cod4) variant=cod4Tu0 ;; aw) variant=awTu0 ;; *) variant=mw3Tu0 ;; esac
+    case "$GAME" in mw2) variant=mw2Tu0 ;; cod4) variant=cod4Tu0 ;; aw) variant=awTu0 ;; waw) variant=wawTu0 ;; bo1) variant=bo1Tu0 ;; ghosts) variant=ghostsTu0 ;; *) variant=mw3Tu0 ;; esac
     step "build the app, without the game code (gradle assemble${variant^}Debug; log: out/logs/gradle_$variant.log)"
     (cd android && logged "gradle_$variant.log" "${GRADLE[@]}" ":app:assemble${variant^}Debug")
     made=$(ls -t "android/app/build/outputs/apk/$variant/debug/"*.apk 2> /dev/null | head -n 1)
@@ -919,10 +952,10 @@ else
         # folder, where the runtime looks for a title's installed content
         # (runtime/kernel/content.cpp), and so do a player's own map packs
         # (--dlc). Files of the same size are skipped.
-        if { [ "$GAME" = aw ] && [ "$GAME_ONLY" = 0 ]; } || [ ${#DLC_FILES[@]} -gt 0 ]; then
+        if { [ -n "$TWO_DISCS" ] && [ "$GAME_ONLY" = 0 ]; } || [ ${#DLC_FILES[@]} -gt 0 ]; then
             packages=()
-            if [ "$GAME" = aw ] && [ "$GAME_ONLY" = 0 ] && [ -z "$(missing_install_packages)" ]; then
-                step "adb push the install disc's packages (4 GB) to the app's dlc folder"
+            if [ -n "$TWO_DISCS" ] && [ "$GAME_ONLY" = 0 ] && [ -z "$(missing_install_packages)" ]; then
+                step "adb push the install disc's packages ($INSTALL_SIZE) to the app's dlc folder"
                 mapfile -t packages < <(find "$INSTALL_FOLDER" -type f)
             fi
             if [ ${#DLC_FILES[@]} -gt 0 ]; then
@@ -947,7 +980,7 @@ else
         fi
         # Advanced Warfare's language folders go into the game folder, where
         # the title looks for a voice language's (docs/languages.md).
-        if [ "$GAME" = aw ] && [ "$GAME_ONLY" = 0 ] && [ -d "$LANGUAGE_FOLDER" ]; then
+        if [ -n "$TWO_DISCS" ] && [ "$GAME_ONLY" = 0 ] && [ -d "$LANGUAGE_FOLDER" ]; then
             game_folder=/sdcard/Android/data/$APP_PACKAGE/files/game
             if [ "$("$ADB" -s "$serial" shell "if [ -d $game_folder ]; then echo there; fi" < /dev/null | tr -d '\r')" = there ]; then
                 step "adb push the install disc's language folders (60 MB) into the game folder"
@@ -973,7 +1006,7 @@ for item in "${APKS[@]}"; do note "APK: ${item%% *}"; done
 if [ "$GAME_ONLY" = 1 ]; then
     note 'The game code is built for this state of the folder. If the app on the phone still refuses it, the app is older or newer than this folder: update the app (it offers to) or the folder (git pull).'
 else
-    if [ "$GAME" = aw ]; then
+    if [ -n "$TWO_DISCS" ]; then
         note "On the phone: open the app, \"Install the game files\", choose the game disc's image$([ -z "$(missing_install_packages)" ] || echo ", then the install disc's when it asks for the second disc"). See $GUIDE."
     else
         note "On the phone: open the app, \"Install the game files\", choose the disc image. See $GUIDE."

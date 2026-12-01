@@ -31,7 +31,13 @@ namespace
     // The game this build is, by the define CMakeLists.txt sets for it, and where its issues go:
     // each game's public repository, the form .github/ISSUE_TEMPLATE/bug-report.yml. kOption is that
     // form's Game option as written there, which a link can fill in only word for word.
-#if defined(AW_TITLE)
+// Ghosts is built as Advanced Warfare is, with its own define beside that one.
+#if defined(GHOSTS_TITLE)
+    constexpr const char* kName = "Ghosts";
+    constexpr const char* kFile = "ghosts";
+    constexpr const char* kRepository = "yassinsolim/ghosts-recomp";
+    constexpr const char* kOption = "Ghosts";
+#elif defined(AW_TITLE)
     constexpr const char* kName = "Advanced Warfare";
     constexpr const char* kFile = "aw";
     constexpr const char* kRepository = "yassinsolim/aw-recomp";
@@ -42,10 +48,18 @@ namespace
     constexpr const char* kRepository = "yassinsolim/cod4-recomp";
     constexpr const char* kOption = "CoD4 (Call of Duty 4)";
 #elif defined(MW3_TITLE)
+// World at War is built as Modern Warfare 3 is, with its own define beside that one.
+#if defined(WAW_TITLE)
+    constexpr const char* kName = "World at War";
+    constexpr const char* kFile = "waw";
+    constexpr const char* kRepository = "yassinsolim/waw-recomp";
+    constexpr const char* kOption = "WaW (World at War)";
+#else
     constexpr const char* kName = "Modern Warfare 3";
     constexpr const char* kFile = "mw3";
     constexpr const char* kRepository = "yassinsolim/mw3-recomp";
     constexpr const char* kOption = "MW3 (Modern Warfare 3)";
+#endif
 #else
     constexpr const char* kName = "Modern Warfare 2";
     constexpr const char* kFile = "mw2";

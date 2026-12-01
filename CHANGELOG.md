@@ -4,6 +4,109 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
 
 ## [Unreleased]
 
+- **A game left in the background stops, unless other players are in it.**
+  Every title went on rendering frames nobody saw behind another app:
+  Modern Warfare 3's multiplayer at 240% of an AYN Thor's processor, more
+  than in play. The app's pause is now a gate the title's threads are held
+  at until it comes back (`runtime/pause_gate.h`, `pause_gate_test`): its
+  frame loop at `VdSwap`, the mixer, the ring consumer, the blank timer and
+  every wait of the title's that runs out of time (1.2%); the sound stream
+  is paused, not closed ([docs/android.md](docs/android.md#staying-alive-in-the-background-gameservicekt)).
+  A game that has taken a packet from another copy in the last five
+  seconds (`kernel::OthersHeard`) is not held, so the others keep their
+  match: it goes on at ten frames a second, unheard
+  ([docs/multiplayer.md](docs/multiplayer.md#a-phone-that-goes-to-the-background)).
+  The `MW2_STUTTERS` stall watchdog leaves that time out, so a game left in
+  the background no longer logs a `STALL` and dumps every thread's stack;
+  its timing starts again when the app comes back
+  (`runtime/stall_watch.h`, `stall_watch_test`).
+- **Visual QA: a level's fade-in and the zombies' Game Over are notes.**
+  Black that lies between 2 s before and 15 s after a level came into play
+  (each `in play at` of the log) is the level's opening fade, said and not
+  failed (Shadows of Evil opens on 5.4 s of it); black later in play, or
+  still there after those 15 s, fails as before. In Black Ops III's zombies
+  the first `dw: kept stats_zm` line in play marks the game's end (the idle
+  scripted player went down); a frozen picture or a stall after it is the
+  Game Over screen, the After Action Report and the lobby, and a note
+  (`tools/visualqa`, `tests/visualqa_test.py`, docs/visualqa.md).
+- **The relay's live counts and Discord messages.** `--stats-port` answers
+  `GET /stats` with, for each released game, the players connected, the
+  sessions listed and the most at once today and yesterday, sampled every
+  30 s and nothing else: no id, address or name (`relay/src/stats.rs`; the
+  per-address limit the reports used is shared, `limits.rs`). For
+  yassin.app/ports' Live players. `relay/notify/relay_notify.py` posts the
+  daily peaks and first-time milestones to a Discord webhook
+  ([docs/relay.md](docs/relay.md)).
+- **Call of Duty: Ghosts** (Xbox 360, its two discs): the campaign, the
+  multiplayer with bots, Extinction and Squads, built as Advanced Warfare is
+  ([docs/GHOSTS-BRINGUP.md](docs/GHOSTS-BRINGUP.md)). The app's **EXTINCTION,
+  SQUADS** entry starts the multiplayer in either mode with the launch data
+  the campaign's menu leaves for it, so neither has to be unlocked first.
+  For a first release: README-GHOSTS.md, the v0.1.0 notes, the release
+  workflow, the issue forms' option, updates from `yassinsolim/ghosts-recomp`.
+- **The online code says less that was read out of the games.** Nothing a
+  player sees changes; the lobby stand-in answers the same bytes
+  (`tests/demonware_test.cpp`, and a replay of every request the titles were
+  seen to send). Its comments no longer name the publisher's classes or the
+  executables' addresses, and its trace prints a service's number, not a
+  name. The Live service id, Black Ops' archive name and the logon's host
+  are what the title itself asks for, not written in the source.
+  `tools/xexdump.py` takes the console's key from `XEX_RETAIL_KEY`,
+  `XEX_RETAIL_KEY_FILE` or the recompiler's source that the build clones,
+  and no longer carries it.
+- **A game without one of its files no longer starts itself for ever.** A
+  title that ends on an error, is started again and ends on the same error
+  within three minutes is said to have a dirty disc, with the last fastfile
+  it asked for and did not find, and is not started a third time
+  (`kernel/dirty_disc.cpp`, `OnSameErrorAgain`; `kernel_files_test`,
+  `DirtyDiscTest`). What a title's other threads leave as launch data after
+  it has started its other executable is not kept (`kernel/misc.cpp`).
+- **Windows: a run whose window thread does not come back from the graphics
+  driver still ends**, 15 seconds after the shutdown began (`main.cpp`);
+  `MW2_WINDOW_AT=<x>,<y>` places the window, and the stall report names the
+  swapchain's step.
+- **Black Ops' app finds its updates**: the update check looked for an asset
+  named after Modern Warfare 2 and never offered one (`MainActivity.kt`).
+- **MediaTek Mali phones no longer crash once the picture reaches the
+  screen (SIGBUS on "vulkan present wait").** Advanced Warfare multiplayer
+  on a Mali-G615 r44p1 (C0099/C0102), Modern Warfare 3 on a Mali-G52 with
+  PanVK (C0093) and Call of Duty 4 on the same (C0084) all died with SIGBUS
+  BUS_ADRALN, pc 0xffffffffffffffff, the frame below being the present wait
+  thread's `blr` into `vkWaitForPresentKHR` (libawmp17.so+0x1b7e4c,
+  libmw3.so+0x31a7c8 in the released builds). Android's Vulkan loader makes
+  every swapchain itself and does not know VK_KHR_present_wait, so it passes
+  a driver's present wait through and the driver is handed a swapchain that
+  is not its own. On Android the presenter now never enables present wait
+  and follows VK_GOOGLE_display_timing, which the loader keeps
+  (`runtime/gpu/vulkan/present_clock.h`, `tests/present_clock_test.cpp`);
+  the log says when a driver listed it. Not run on a MediaTek phone: the
+  K56's driver (Mali-G57 r41p0) does not list present wait, and there AW
+  ran on with display timing as before.
+- **Advanced Warfare's log says what exposure the title is given.** Every
+  3,600th luminance write-back logs its mean, range and NaN count
+  (`renderer: the scene's luminance as written back`), for the dark and
+  grey late-campaign pictures on MediaTek Mali (aw-recomp #9, #19, C0081),
+  where a wrong luminance would make a wrong exposure. On the K56, Throttle
+  in three runs: 0.06 or 44,659 at the first write (the level still
+  loading), then means 20.7 and 25.8 (0 to 212) in the canyon, its picture
+  right; Terminus 216 at its first; no NaN.
+- **Advanced Warfare's luminance read-back has its barrier to the host.**
+  The copy of the scene's 16x16 luminance that the title's exposure reads
+  is followed by a transfer-to-host barrier, as the Vulkan specification
+  asks of a buffer the processor reads after the fence
+  (`runtime/gpu/vulkan/host_read.h`, `tests/host_read_test.cpp`; the frame
+  read-back of the diagnostics takes the same). On a Mali with a command
+  stream frontend (the MediaTek phones' G615, G720, G925) the GPU's caches
+  are cleaned by commands the Vulkan driver puts where it is asked, and
+  without the barrier the title may be given a stale or zero luminance: an
+  exposure opened all the way, like the grey wash of Throttle's canyon on a
+  Mali-G720 (C0081), or one kept from a bright scene in a dark one. A
+  candidate for aw-recomp #9/#19 and C0081/C0108, not seen fixed: the K56
+  (Mali-G57, a job manager Mali) draws Throttle's canyon and city and
+  Captured's mech section right with or without it, and gives the title
+  the luminance the Thor does (canyon means 11-30 against 3-27, the
+  cutscene before it 94-144 against 141-147, the mech 0.9-2.3 against
+  0.7-3.5); the Thor's canyon is the same picture with it.
 - **The performance readout shows no stray quotation marks.** In German,
   Spanish, Indonesian, Italian, Japanese, Korean, Polish, Portuguese
   (Brazil), Russian, Turkish and Chinese (simplified) the battery's charging
@@ -252,7 +355,7 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   only while the pad points neither up nor down, hat, stick or keys
   (`MenuPushTest`).
 - **A game played from its .iso file no longer loses the file and restarts
-  itself without end.** On the owner's AYN Thor, a test build kept
+  itself without end.** On the owner's AYN Thor, World at War 0.1.1-test kept
   opening and closing. Its runs had no `MW2_DISC_IMAGE` and no `disc image:`
   line, so D:\ was the game folder of two executables. Each run ended
   "Could not find zone 'D:\code_post_gfx.ff'", started itself again to show
@@ -368,7 +471,7 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   either way; `translate-shader --finite-position`, and the `vertex` variant of
   `tools/malioc_shaders.py`, give a Mali's module). Every other GPU gets the
   modules it had, word for word: every captured vertex shader of Modern
-  Warfare 2, Call of Duty 4, Advanced Warfare and Black Ops III
+  Warfare 2, Call of Duty 4, Advanced Warfare, Black Ops III and World at War
   translates to the same SPIR-V as before with the option off
   (`vertex-position` test for the option itself). Nobody here has a
   Mali-G610: what was checked is the module and PC runs with the option forced
@@ -454,6 +557,14 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   the copy (`Source::CutOff`, `ReadVolume::CutOff`); a title that is refused
   one and then ends on an error this way gets the same line in the log and
   its run ends, instead of starting again (`runtime/kernel/dirty_disc.h`).
+- **Black Ops: dead soldiers lie down instead of standing in their bind
+  pose.** The title asks whether a pose has a ragdoll with a signed
+  "handle > 0", and the handle is the ragdoll body's address, in memory
+  from `NtAllocateVirtualMemory`: below 0x80000000 on the console, in the
+  general heap above it here, so the ragdoll never posed the skeleton.
+  Black Ops' virtual memory is now at 0x40000000, as the console's is; the
+  other titles keep their heap
+  ([docs/BO1-BRINGUP.md](docs/BO1-BRINGUP.md)).
 - **Rumble on the phone's vibrator follows the shot and holds through
   sustained fire (C0031).** The title sets the motors every frame. The app
   started a new 160 ms vibration for every change (24 for one M4 shot in
@@ -596,6 +707,23 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   built before the change presented 31 to 33 frames a second in its menus
   behind another window, and 60 once the same request was made for that
   process from outside (two runs each way).
+- **World at War's multiplayer lost the match it hosted with no network**
+  (`EXE_LOSTCONNECTION`): its link reads as up, as Call of Duty 4's does
+  (`runtime/kernel/net.cpp`).
+- **Black Ops: the screen no longer goes black at a hit (private).** The
+  title halves a picture by resolving a surface drawn with one sample a
+  pixel as a multisampled one (4x at half the pitch): the graded scene, for
+  the blur a first hit lays over the screen, and every frame the surface
+  its glow starts from. A surface here is an image per sample count, so the
+  resolve found none and was skipped ("resolve of a surface never drawn
+  into", 6,720 times in the owner's Thor log), and the blur was of a
+  texture nothing had written: Kino der Toten went black for about a second
+  at the first hit and faded back as the blur did, with or without
+  pipelines compiling. Such a resolve is now a half-size copy of the
+  surface that is there (`runtime/gpu/vulkan/renderer_resolve.cpp`). On
+  Windows and on the AYN Thor: the hit is the red blur and the room stays
+  visible (the Thor's Kino run skipped one resolve where the owner's log
+  has 6,720) ([docs/BO1-BRINGUP.md](docs/BO1-BRINGUP.md)).
 - **Setup and the installer accept the same Modern Warfare 3 disc.** The app's
   check of a disc took both packagings of the campaign executable
   (`d90bc8d9…`, executable version 22, the bring-up's, and `e94de720…`, the

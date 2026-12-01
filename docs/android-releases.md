@@ -16,6 +16,9 @@ a workflow that runs only there:
 | Modern Warfare 2 | `yassinsolim/mw2-recomp` | `android-release-mw2.yml` | `com.mw2.recomp` (`assembleMw2Tu0Release`) | `mw2-recomp-<tag>.apk`, `mw2-recomp-<tag>-game-abi.txt` |
 | Call of Duty 4: Modern Warfare | `yassinsolim/cod4-recomp` | `android-release-cod4.yml` | `com.cod4.recomp` (`assembleCod4Tu0Release`) | `cod4-recomp-<tag>.apk`, `cod4-recomp-<tag>-game-abi.txt` |
 | Call of Duty: Advanced Warfare | `yassinsolim/aw-recomp` | `android-release-aw.yml` | `com.aw.recomp` (`assembleAwTu0Release`) | `aw-recomp-<tag>.apk`, `aw-recomp-<tag>-game-abi.txt` |
+| Call of Duty: Black Ops III | `yassinsolim/bo3-recomp` | `android-release-bo3.yml` | `com.bo3.recomp` (`assembleBo3Tu0Release`) | `bo3-recomp-<tag>.apk`, `bo3-recomp-<tag>-game-abi.txt` |
+| Call of Duty: World at War | `yassinsolim/waw-recomp` | `android-release-waw.yml` | `com.waw.recomp` (`assembleWawTu0Release`) | `waw-recomp-<tag>.apk`, `waw-recomp-<tag>-game-abi.txt` |
+| Call of Duty: Black Ops | `yassinsolim/bo1-recomp` | `android-release-bo1.yml` | `com.bo1.recomp` (`assembleBo1Tu0Release`) | `bo1-recomp-<tag>.apk`, `bo1-recomp-<tag>-game-abi.txt` |
 
 ## Once: the key and the secrets
 
@@ -62,7 +65,7 @@ published by any step but the last.
 
     set RELEASE_WORK=C:\Users\solim\mw3-android-work
     python tools/release/release.py status          what is published, what comes next
-    python tools/release/release.py sync --push     filter the branch into the four mirrors, check, push main
+    python tools/release/release.py sync --push     add the branch's new commits to the mirrors' mains, check, push
     python tools/release/release.py tag             push the next tags: the workflows draft the releases
     python tools/release/release.py withdraw        take the tags and drafts back (a later commit is to be released; never a published one)
     python tools/release/release.py gates --wait    gates 1 to 4 and 7 on the drafts
@@ -74,11 +77,11 @@ published by any step but the last.
     python tools/release/release.py fixed-in --dry-run   the Discord cases this release's tags provably fixed, printed
 
 `RELEASE_WORK` holds the mirrors' clones (`public-hist`, `mw2-public`,
-`cod4-public`, `aw-public`, each with the remote `public`; cloned when
+`cod4-public`, `aw-public`, `bo3-public`, `waw-public`, `bo1-public`, `ghosts-public`, each with the remote `public`; cloned when
 missing), the Android SDK and `out/release`, where the drafts' files, the
 state and the gates' report are kept. The next tag is the published one's
 patch plus one unless `--version mw3=v0.2.0` says otherwise; `--games`
-releases some of the four, and they are what it means when it is not given.
+releases some of the eight, and they are what it means when it is not given.
 The notes are written by hand beforehand, as `docs/releases/<game>-<tag>.txt`.
 
 **A game that is not released yet** has a mirror of its own, named in
@@ -86,32 +89,94 @@ The notes are written by hand beforehand, as `docs/releases/<game>-<tag>.txt`.
 clone, its README, its release workflow, its package and its libraries. Its
 repository is made on GitHub first, **private and empty** (no README,
 licence or `.gitignore`), with the four `MW3_KEYSTORE_*` secrets; it is
-released only when named, as in `--games bo3`. `sync` filters its mirror on
-its own, checks it as the others and pushes its first main; `sync --replace`
-rewrites the main of a private mirror that the filtered branch does not
-descend from (a repository pushed by hand before, or a rebased branch) and
-is refused for a public one. Its first tag is v0.1.0 when it has published
-nothing; gate 4 has no published statements to compare with, and gate 6 (the
-update) is not run, since no player has an older version. When the owner
+released only when named, as in `--games bo3`. `sync` makes its mirror of
+the branch from its first commit, each commit by its own rules as below,
+checks every commit and pushes its first main; after that it goes on from
+that main as every mirror does. `sync --replace` makes the mirror from the
+first commit again and rewrites the main of a private mirror that the
+result does not descend from (a repository pushed by hand before, or a
+rebased branch), and is refused for
+a public one. A mirror marked `"squashed": true` (a game
+whose bring-up history named this PC's folders or the owner's discs) has no
+history of the private branch: the filtered branch is checked whole as
+any other, and only its tree is pushed, as one commit on main with the
+private tip's message (`squash` in `release.py`); `--replace` makes that
+commit the first, `Initial commit`, with nothing before it. Its first tag is
+v0.1.0 when it has published nothing; gate 4 has no published statements to
+compare with, and gate 6 (the update) is not run, since no player has an
+older version. When the owner
 releases it, the repository is made public, its entry moves from
-`unreleased.json` to `GAMES` in `release.py`, and the marks that name it are
-then in every mirror.
+`unreleased.json` to `GAMES` in `release.py` (a squashed one's name into
+`SQUASHED`), and the marks that name it are then in every mirror.
+
+**A mirror's main is never rewritten.** A mirror that has a main gets the
+branch's new commits on top of it (`lay` in `release.py`), and no commit it
+has is made again: the owner's forks and the players' clones go on from
+what they have, whatever rule changed since. Filtering the whole branch
+once more by the rules of its tip, as `sync` did before, gave old commits
+other files the day a game moved from `unreleased.json` into `GAMES`, and
+every sync after that was refused.
+
+- Which commits are new. A commit of main is known for the private commit
+  it was made of by its author and committer lines and its message (as it
+  is, or as a mirror may have it: its public part, the line that stands for
+  a game that is not released, a mirror's own hash where it names a
+  commit). The private commits main has, and all before them, are done
+  with. Every other commit of the branch is new.
+- What a new commit is. The private commit's author, committer and message
+  (`public_message`), on the mirror's commits of its parents, with its own
+  files taken one by one from the private commit (`Trees`): none of the
+  dropped paths, no dropped blob (`DROPPED_BLOBS`), the marked lines out,
+  the mirror's README and `.recomp.json` under their names. These are the
+  rules of the branch's tip, so what was made private later is in no new
+  commit either. A commit that changes nothing in the mirror is left out.
+  For a commit that has no game released since, the result is what
+  `git filter-repo` gives, byte for byte.
+- Marks, whatever games there are. A region or line marked for no game is
+  private for good: it is taken out of every commit, and a mark left is
+  refused, also when `unreleased.json` names no game any more or is gone
+  (every game released). Only a mark that names a game follows that game.
+- A game released since. The commit whose `unreleased.json` has a game no
+  more, while a parent's has, released it. A new commit that does not come
+  after that commit is made by the rules the game had when it last was in
+  `unreleased.json`: its files, its marked lines and its name are in that
+  commit in no mirror but its own. From the commit that released it on, they
+  are there. So its files appear in the other mirrors with its release, and
+  in no commit older.
+- A main the branch does not descend from. When main was synced from
+  another branch (`sync --branch`, for a change that was to be public before
+  the rest), main has commits this branch was not the source of. The new
+  commits are then joined with main by one merge, "Merge the history since
+  the last sync into main", whose files are the branch's tip; `sync` names
+  those commits, and the next sync goes on from the merge and says no more
+  of them. One change made public ahead of the rest may be in the branch
+  again as a commit of its own (the same author, date and message). When
+  two or more of main's commits are, the branch was rebased, or main was
+  synced from a branch in pieces: every change would be in main twice, so
+  `sync` refuses and names them. Merging the branch main was synced from
+  into the private one (`git merge -s ours` keeps the private files) makes
+  main's commits the branch's own again.
+- What is checked. Every commit added, each file of it, by the rules of
+  that commit (`laid_problems`): no game file, no dropped path or blob, no
+  blob over 20 MB, no name of a game that was not released at it in its
+  message, in a path or in a text file, no mark left; and main is an
+  ancestor of the result. A file main has already is not read again.
+- What is published already. A dropped blob that main has stays there:
+  taking it back would rewrite main. `sync` says so on every run, in a line
+  that begins `WARNING: <game>: PUBLISHED ALREADY`, and goes on; what it
+  adds has no such blob.
 
 The gates. All of them pass or nothing is published:
 
 1. **CI.** Every workflow on the mirror's new main (`tests`, `MW3
    validation`) and the tag's release workflow ended well. Before the push,
-   in each filtered mirror: `tools/check_no_game_files.py` passes, no blob in
-   the whole history is over 20 MB, no path that the filter drops and no
+   in each mirror: `tools/check_no_game_files.py` passes, no blob that is
+   added is over 20 MB, no path that the filter drops and no
    game file (`bo3/`, `ppc_bo3*` and the other games' folders among them)
-   is anywhere in it, and the public main is an ancestor of the filtered
-   branch, so the push is a fast-forward. It is never forced. When a rule for
-   the messages changed since main was pushed (`mention`, below, in any case
-   since 30 November), the filter gives some of main's commits another
-   message and every commit after them another hash; where nothing but
-   messages differs, `sync` keeps main's commits as they were pushed and lays
-   the new ones on them (`on_published`), and says how many messages it kept.
-   A tree that differs still refuses the push.
+   is in any commit that is added (every commit, for a first push),
+   and the public main is an ancestor of the result, so the push is a
+   fast-forward. It is never forced (A mirror's main is never rewritten,
+   above).
 2. **The APK.** `tools/check_runtime_apk.py`: no recompiled function body
    and no game file; signed with the release key
    (`RELEASE_CERTIFICATE_SHA256`); the package and the version code are the
@@ -144,7 +209,15 @@ The gates. All of them pass or nothing is published:
    with bots are played for two to three minutes, the visual suite passes
    ([visualqa.md](visualqa.md)), `game.log` names Turnip, and the frame rate
    is the device's (about 115 to 120 on the Thor, 60 on the Flip 2) and no
-   lower than the published release's beyond noise.
+   lower than the published release's beyond noise. **Every game's release
+   gate includes a K56 (Mali) check** as well (Unisoc T620, Mali-G57 MC1;
+   the owner's rule since 1 December 2026, released games first): a fresh
+   install of the release-signed app under a suffix, set up from the disc and
+   title update through the app, the driver self-test and the game build
+   (timed), then the menu, a match with bots and a level, under Best looking
+   and under the preset the app picks there, with the frame rate (average and
+   1% low from `game.log`), screenshots and any picture problems written into
+   the game's README (the device table and Known limits).
 6. **The update**, on a device as well, **as a player has it**: the
    previous *published* APK (downloaded from GitHub Releases) builds the game
    code on the device, then the release-signed new APK is installed over it
@@ -531,7 +604,13 @@ what the public ones have and that game's files besides, and nothing of the
 others in its history. And it filters the commit the public mirrors were
 last synced from with the `release.py` of that commit and with this one:
 the same commit both times, so their history is the same byte for byte, and
-a commit that only names marks is not in them at all. It needs
+a commit that only names marks is not in them at all. The files `sync` adds
+to a main for `HEAD` are compared with the filter's, for the public mirrors
+and for each game's own: the same tree. And a sync onto a main is tried on
+a small history made for it: main's commits stay as they were when a game
+is released since, the game is in no commit older than its release, a game
+that is not released and a dropped blob are in no commit added, and a main
+synced from another branch is joined once. It needs
 `git filter-repo`; in a mirror, which has no `unreleased.json`, that part is
 passed over.
 
@@ -545,7 +624,7 @@ Each released game's repository has a `.recomp.json` at its root, the
 file [recomp.board](https://recomp.fyi/spec) reads to show the project as it
 describes itself: game, system, status, the disc it needs, where to talk to
 us. This repository holds one per game, `.recomp-mw3.json`,
-`.recomp-mw2.json`, `.recomp-cod4.json` and `.recomp-aw.json`, and
+`.recomp-mw2.json`, `.recomp-cod4.json`, `.recomp-aw.json`, `.recomp-bo3.json`, `.recomp-waw.json`, `.recomp-bo1.json` and `.recomp-ghosts.json`, and
 `tools/release/release.py sync` gives each mirror its own as `.recomp.json`
 and none of the others, as it does with the READMEs. They are checked
 against https://recomp.fyi/schema/v1.json. The game's status and help lines

@@ -120,6 +120,28 @@ add_executable(surface-transform-test
 target_include_directories(surface-transform-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
 add_test(NAME surface-transform COMMAND surface-transform-test)
 
+# ---- which record of the display the presenter follows ----------------------
+# runtime/gpu/vulkan/present_clock.h: never VK_KHR_present_wait under Android's
+# loader, whose swapchain the driver does not know (Mali SIGBUS, C0099).
+add_executable(present-clock-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/present_clock_test.cpp")
+target_include_directories(present-clock-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME present-clock COMMAND present-clock-test)
+
+# ---- what the processor reads of a transfer's buffer ------------------------
+# runtime/gpu/vulkan/host_read.h: the transfer-to-host barrier Advanced
+# Warfare's luminance read-back needs on a command stream Mali (aw #9/#19,
+# C0081). The headers only, as for bc-test.
+add_executable(host-read-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/host_read_test.cpp")
+target_include_directories(host-read-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+if(TARGET Vulkan::Vulkan)
+    target_link_libraries(host-read-test PRIVATE Vulkan::Vulkan)
+elseif(Vulkan_INCLUDE_DIR)
+    target_include_directories(host-read-test PRIVATE "${Vulkan_INCLUDE_DIR}")
+endif()
+add_test(NAME host-read COMMAND host-read-test)
+
 # ---- what the driver self-test asks of a driver -----------------------------
 # Its pixel shaders (runtime/gpu/vulkan/selftest.cpp): each the texture
 # indexing of one form the renderer's own take, nothing more.
@@ -339,6 +361,28 @@ add_executable(copy-lock-test
 target_include_directories(copy-lock-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME copy-lock COMMAND copy-lock-test)
 
+# ---- a game left in the background ------------------------------------------
+# The gate the frame loop and the mixer stop at while the app is not in front
+# (runtime/pause_gate.h): Modern Warfare 3's multiplayer went on at 240% of
+# the processor on an AYN Thor behind another app. A closed gate holds every thread that reaches
+# it until it opens or the run ends, and an opening is never missed.
+add_executable(pause-gate-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/pause_gate_test.cpp")
+target_include_directories(pause-gate-test PRIVATE "${MW2_RUNTIME}")
+find_package(Threads REQUIRED)
+target_link_libraries(pause-gate-test PRIVATE Threads::Threads)
+add_test(NAME pause-gate COMMAND pause-gate-test)
+set_tests_properties(pause-gate PROPERTIES TIMEOUT 60)
+
+# ---- a stall is not a pause --------------------------------------------------
+# The watchdog that dumps every thread when the title's frames stop
+# (runtime/stall_watch.h) leaves out the time the app's pause held the run, and
+# times again from the resume; a real stall after it still fires.
+add_executable(stall-watch-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/stall_watch_test.cpp")
+target_include_directories(stall-watch-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME stall-watch COMMAND stall-watch-test)
+
 # ---- progress read as unlocked, saved as earned -----------------------------
 # The rule of a value the menus read where it lives (runtime/unlock_raised.h):
 # raised between the title's reads and writes, the player's own to a script
@@ -349,6 +393,29 @@ add_executable(unlock-raised-test
 target_include_directories(unlock-raised-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME unlock-raised COMMAND unlock-raised-test)
 
+# ---- the field of view where the aim assist keeps the turn rate's scale ----
+# Black Ops' two executables (runtime/field_of_view.cpp with their entries of
+# runtime/title.h) against stand-ins for the title's three functions: the
+# view widens by MW2_FOV / 65 and stops at 170, the hip's turn rate and
+# sensitivity scales stay 1, a state not in use is not written, 65 changes
+# nothing.
+function(field_of_view_title name)
+    add_executable(field-of-view-${name}-test
+        "${CMAKE_CURRENT_SOURCE_DIR}/field_of_view_test.cpp"
+        "${MW2_RUNTIME}/field_of_view.cpp")
+    target_include_directories(field-of-view-${name}-test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/stubs/fov" "${MW2_RUNTIME}")
+    target_compile_definitions(field-of-view-${name}-test PRIVATE ${ARGN})
+    if(WIN32)
+        target_link_options(field-of-view-${name}-test PRIVATE -static)
+    endif()
+endfunction()
+field_of_view_title(bo1 MW3_TITLE=1 BO1_TITLE=1)
+field_of_view_title(bo1mp MW3_TITLE=1 BO1_TITLE=1 BO1_TITLE_MP=1)
+# Registered here, not in the function: the workflow's count of add_test lines
+# is of lines, and a function's one line would register two checks.
+add_test(NAME field-of-view-bo1 COMMAND field-of-view-bo1-test)
+add_test(NAME field-of-view-bo1mp COMMAND field-of-view-bo1mp-test)
 
 if(WIN32)
     # The same rule the game is linked with: no C++ runtime beside the
@@ -371,5 +438,6 @@ if(WIN32)
     target_link_options(pipeline-cache-test PRIVATE -static)
     target_link_options(exit-guard-test PRIVATE -static)
     target_link_options(copy-lock-test PRIVATE -static)
+    target_link_options(pause-gate-test PRIVATE -static)
     target_link_options(unlock-raised-test PRIVATE -static)
 endif()

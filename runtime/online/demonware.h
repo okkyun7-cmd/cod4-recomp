@@ -1,20 +1,20 @@
 #pragma once
-// A stand-in for the DemonWare lobby service of MW3's multiplayer, and of
+// A stand-in for the publisher's lobby service of MW3's multiplayer, and of
 // Advanced Warfare's.
 //
 // Beside Xbox LIVE, MW3 logs on to its publisher's servers: the lobby service
-// keeps the player's rank and classes ("mpdata"), hands out the playlists and
-// the time, and takes reports. The title ends an online game it cannot log on
-// from with EXE_DEMONWARE_DISCONNECT. On the console it reaches the lobby
-// through an Xbox LSP: it asks Live whether the logon includes the service,
-// enumerates the title servers named "MW3 - DW ATVI LSP", turns one's address
-// into a secure one and opens one TCP stream to port 1020 of it, on which
-// nothing is encrypted (the console's security gateway did that).
+// keeps the player's rank and classes, hands out the playlists and the time,
+// and takes reports. The title ends an online game it cannot log on from. On
+// the console it reaches the lobby through an Xbox LSP: it asks Live whether
+// the logon includes the service, enumerates the title servers of a name it
+// has, turns one's address into a secure one and opens one TCP stream to a
+// port of it, on which nothing is encrypted (the console's security gateway
+// did that).
 //
 // Nothing here opens a socket. The kernel answers those four steps
-// (kernel/xam.cpp, kernel/net.cpp) with the constants below, and the stream it
+// (kernel/xam.cpp, kernel/net.cpp) with what is below, and the stream it
 // "connects" is a Lobby: what the title sends is parsed here, in this process,
-// and what it receives was written here. So the title's DemonWare parsers
+// and what it receives was written here. So the title's parsers
 // never see a byte a stranger wrote, and no port is opened for the lobby.
 // What players must share comes from the online service (service.h): the
 // playlists.
@@ -26,12 +26,21 @@
 
 namespace online::demonware
 {
-    // The Live service id the title's lobby is behind, the address its one
-    // title server is listed under (198.18.0.1, of a block set aside for tests
-    // that is never routed; no host socket uses it) and the lobby's port.
-    constexpr uint32_t kLspService = 0x415607E9;
+    // The Live service the title's lobby is behind: the one the title asks
+    // Live about before it looks for its servers (kernel/xam.cpp), 0 until it
+    // has asked. Each title with a lobby asks about one service, by a number
+    // in its own executable, in one place and before it lists the title
+    // servers, so the number is the title's to say and none is written here.
+    uint32_t LspService();
+    void NoteLspService(uint32_t service);
+
+    // The address the title's one title server is listed under (198.18.0.1,
+    // of a block set aside for tests that is never routed; no host socket
+    // uses it) and the lobby's port.
     constexpr uint32_t kServerAddress = 0xC6120001;
-#if defined(AW_TITLE_MP)
+#if defined(GHOSTS_TITLE_MP)
+    constexpr uint16_t kLobbyPort = 1023;   // seen: the title's connection to the title server
+#elif defined(AW_TITLE_MP)
     constexpr uint16_t kLobbyPort = 1027;
 #elif defined(BO3_TITLE)
     constexpr uint16_t kLobbyPort = 1029;

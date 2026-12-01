@@ -532,6 +532,27 @@ that migrates too often.
 `XSessionModifySkill` (`000B001F`) comes with the same version. It succeeds and
 keeps nothing, as nothing here keeps a skill.
 
+### A phone that goes to the background
+
+Android's pause holds a game where it stands ([android.md](android.md#staying-alive-in-the-background-gameservicekt)),
+and a held host is the last row above for everyone else. So a game that has
+other players in it is not held. The signal is `kernel::OthersHeard`
+(`runtime/kernel/net.cpp`): the title took a datagram from another copy of the
+game in the last five seconds. Every title's game traffic reaches it through
+`NetDll_recvfrom` and the online service (relay, LAN or Steam), whoever hosts
+and whoever joined: the signal is in the kernel every title shares, not in a
+title. A lobby's stream (`NetDll_recv`, Steam's lobbies) counts the same.
+Bots, the campaign, Zombies alone and a
+lobby alone send this copy nothing, and with `MW2_NETWORK=none` nothing but
+itself can reach it, so those are held. What it does not see: a player who has
+sent nothing for five seconds, and the demonware services of Advanced Warfare
+and Black Ops III, which are not other players.
+
+Kept running, the game's frames come ten a second (`android::PaceWhileAway`),
+drawn and let go unseen; its mixer and voice capture are held and the sound
+stream paused, as nobody hears them. When the others are gone (five seconds
+without a packet), the next wait or frame holds the game as an offline one.
+
 ## Xbox LIVE private matches
 
 A service whose `Lobbies()` is true (lan and steam) has the player signed in to
@@ -1025,6 +1046,94 @@ Advanced Warfare with title update 17 on Horizon (`awmp17`,
 `proof_reg_aw_tu17_pcpc.png`; its playlist's picture in Find Match is the
 missing-image checker). No match was played to its end.
 
+### A Windows PC and an Android phone (27 and 30 November 2026)
+
+Through `mw3.yassin.app:3074`, System Link, a Windows copy (`MW2_NETWORK=server`)
+and the Retroid Pocket Flip 2. On 30 November both sides were debug builds of
+`0d767ec` (the phone's apps under the package suffix `.xp3`, their game code
+built on the phone); on 27 November the PC builds of `27754dc` and the
+published apps (MW2/MW3 v0.1.12, CoD4 v0.1.7, AW v0.1.5).
+
+| Game | PC hosts, phone joins | Phone hosts, PC joins |
+|---|---|---|
+| Modern Warfare 2 | pass (30 Nov): the PC's game in the phone's Join Game list, both scoreboards list both at the same clock, a 3-minute Afghan match to its time limit with the end-of-match summary on both; a second match on Rust joined the same way; no kill (the two never met) | pass (27 Nov) |
+| Modern Warfare 3 | pass (30 Nov): the PC's Seatown Team Deathmatch in the phone's Join Game list once the PC had started the match (not while it sat in the System Link lobby), joined mid-match; both scoreboards list both at the same clock (8:31), with two strangers from the relay who joined the listed game; the 10-minute match ran to its time limit and both went back to System Link together with the post-match unlocks (the summary itself was not caught) | pass (27 Nov) |
+| Advanced Warfare | pass (30 Nov): the PC's Retreat Team Deathmatch (time limit 5 minutes in Game Setup) in the phone's Join Game list, joined mid-match; both scoreboards list both at 2:57; the match ran to its time limit, the PC's final scoreboard read 0H 5M 0S and both showed the After Action Report. The PC build links once the recompiled tree's generated files are made again (`tools/genshared.py`, `tools/gen_kernel_stubs.py`, build step 7): the copied tree's `stubs_generated.cpp` had stubs for `XampXAuthGetTitleBuffer` and `XampXAuthShutdown`, which `runtime/kernel/xam_misc.cpp` now defines. The phone's app was set up from the game disc's image with the install disc's two packages in its `dlc` folder (`Title.installDiscMissing`) | pass (27 Nov) |
+| Call of Duty 4 | pass (27 Nov) | pass (27 Nov) |
+
+Over `lan` the two were not tried: the PC (192.168.1.x) and the phone, behind
+a mesh router's own network (192.168.86.x), are two subnets
+([LAN and server](#lan-and-server)).
+
+On the PC, a short button press is missed while the machine is busy (the game
+at a few frames a second): menu presses in `MW2_INPUT_LIVE` are held
+(`a:0.6`). A debug app reads the same switch from its `options.txt`, which is
+how the phone was driven.
+
+### Every title, a Windows PC and the Retroid Pocket Flip 2, after the online cleanup (1 December 2026)
+
+Through `mw3.yassin.app:3074`, the PC hosting in System Link (Advanced
+Warfare, Modern Warfare 2 and 3, Call of Duty 4) or Find Match, and the phone
+joining. The phone's apps were debug builds of the online cleanup under the
+package suffix `.ov2` (`60a5e807`, which is `96553d67` on the android branch
+that has Black Ops III released), the game code built on the PC and packaged;
+the old app was the released v0.1.19 / v0.1.14 (`1e902851`) in the same way.
+The PC builds are of the same code: `2abac34a` (its runtime is `60a5e807`'s,
+only a test differs) for Modern Warfare 3, Modern Warfare 2, Call of Duty 4
+and Black Ops III, `60a5e807` itself for Advanced Warfare with title update
+17 and the two titles below. Before the matches, the traffic of the base and
+of the cleanup on the PC was compared for all eight titles and is
+byte-identical.
+
+| Game | New app, new PC | Old app, new PC |
+|---|---|---|
+| Modern Warfare 3 | pass: both scoreboards list both, 4 bots, to the end-of-match summary on both | pass: the summary |
+| Modern Warfare 2 | pass: both scoreboards, to the summary on both | pass: the summary on both |
+| Call of Duty 4 | pass: both scoreboards; the PC's final board, the phone back at the menu | not resolved: run 1's phone logged "Vulkan device was lost" at the match's end while the PC reached "Defeat"; run 2 was cut short and old against old was not run |
+| Advanced Warfare, title update 17 | pass: Retreat Team Deathmatch, a 4-minute limit, 4 bots; both scoreboards list both at 1:52 (the PC on Atlas, the Flip on Sentinel); the final scoreboard (Sentinel won 16 to 6, 0H 4M 0S) and the After Action Report on both | not run |
+| Black Ops III | partial: the lobby, a two-player Metro match and both scoreboards; no kill, the end not reached | not run |
+
+Every kill in the table is a bot's: the two players did not meet and scored
+none. The phone's log had one `Com_Error(3)` `EXE_DISCONNECTED` at the end
+of the Advanced Warfare match, and none of "device lost" in any new-app row.
+
+The phone needs more than the app for the title update's multiplayer:
+the update (`tu00000010`, `tu00000015`), every Compatibility Pack (the log's
+"map packs: ... not here: Compatibility Pack 1") and the install disc's two
+packages in its `dlc` folder. With Pack 1 missing it started the disc's
+multiplayer, whose search protocol (2147466202) is not the update's
+(2147427415): the PC's lobby was not in Join Game's list, which listed
+another player's Retreat match from the relay, and A joined it. Leave Game
+took it out of that match at once; with the pack added the list had the PC's
+game and the match above followed.
+
+| Game | New app, new PC | Old app, new PC |
+|---|---|---|
+| World at War | pass: both scoreboards, bot kills on Hangar and Roundhouse, the After Action Report on both | not run |
+
+The phone's log had one `Com_Error(3)` `EXE_DISCONNECTED` near the end.
+
+| Game | New app, new PC | Old app, new PC |
+|---|---|---|
+| Black Ops | pass: both scoreboards, bot kills in Combat Training (the bots are started from it), "Draw, time limit reached" and the After Action Report on both | not run |
+
+The phone's log had one `Com_Error(3)` `EXE_DISCONNECTED` near the end.
+
+| Game | New app, new PC | Old app, new PC |
+|---|---|---|
+| Ghosts | pass: Find Match, Team Deathmatch on Whiteout with 4 bots (`MW2_BOTS=4` on the PC); both scoreboards list both players and the bots at the same clock, and the match's final scoreboard (Federation and Ghosts, six a side) is on both; the two players scored no kill, the bots' kills are in the table | not run |
+
+The Flip 2 had 8.6 GB free, so its app had the trimmed disc (the game's 5.8
+GB and the install package's 2.0 GB, which have Prison Break and the
+Extinction map only) and the zones of Whiteout and Strikezone pushed by hand;
+a match on a map the phone does not have stops at "Content package is no
+longer available" (`MENU_CONTENT_NOT_AVAILABLE`). Find Match chooses the map
+from a vote on the host, so the PC was given `set ui_mapname mp_snow` in the
+lobby and the phone loaded that. The console's `bots` only stores a number
+here: the first match, two players with none of the title's bots, never had
+the two meet in a quarter of an hour, with their scoreboards the same. The
+phone's log had one `Com_Error(3)` `EXE_DISCONNECTED` at the end.
+
 ## The notice when a run cannot go online
 
 A mode that needs Xbox LIVE in a run that is not on it has the title ask the
@@ -1035,6 +1144,84 @@ network that carries no Xbox LIVE for this game. On Windows and Linux it is
 a screen titled XBOX LIVE that A or B shuts; in the Android app it is a line
 over the game (`NativeListener.onNotice`), at most once in eight seconds.
 A title that says so itself does not ask.
+
+## World at War online (29 November 2026)
+
+The disc's builds go online through a relay (`MW2_NETWORK=server`; the
+launcher's NETWORK, the Android app's Settings, Network, Online), and the
+relay itself is unchanged: a relay with no playlists of its own is offered
+the build's (`relay/playlists_waw.info`).
+
+- **The multiplayer** (`wawmp`): Xbox LIVE's Find Match, and System Link's
+  Join Game and Create Game. Its lobbies are Call of Duty 4's (`T_IW3_LIVE`:
+  the search asked again, the skill read answered; without them the lobby
+  stayed at "Making balanced teams").
+- **Cooperative and Nazi Zombies** are the campaign executable's (`waw`),
+  with Xbox LIVE and System Link menus of their own. It has a network link
+  when an online service started (`T_COOP_ONLINE`, `kernel/net.cpp`) and
+  reads the `categoryCoop` and `playlistCoop` blocks of the playlists: Find
+  Match lists Co-Op Campaign and Nazi Zombies. The Android app gives the
+  campaign run the network setting (`Title.coopOnline`).
+- **With no network chosen** the title does not ask for a sign-in, so the
+  notice above is not shown: its Cooperative menu's Xbox LIVE says the
+  title's own "You must have an active network connection to play online or
+  System Link matches" (`proof_notice_pc_waw_own.png`).
+
+Seen through the public relay, two copies on one Windows PC unless a phone
+is named; a pass is both players in the match and both scoreboards listing
+both. Nobody scored.
+
+| Mode | Seen | Evidence |
+|---|---|---|
+| Find Match, Team Deathmatch | both in one match | `proof_waw_mp_rerun_pcpc.png` |
+| System Link: Create Game on one, Join Game's list on the other (Airfield, Team Deathmatch) | the list names the host, map, players and mode; both spawn, on opposite teams | `proof_waw_systemlink_pcpc.png` |
+| Cooperative, Xbox LIVE, Find Match, Co-Op Campaign | the second copy finds the first one's lobby; both in "Blood & Iron", each sees the other's tank | `proof_waw_coop_campaign_pcpc.png` |
+| Nazi Zombies, Find Match | both in Nacht der Untoten; again a PC and the AYN Thor | `proof_waw_zombies_pcpc.png`, `proof_waw_zombies_pc_phone.png` |
+
+Not done or not right:
+
+- No match was played to its end, and no co-op level past its start.
+- The co-op host logged one `Com_Error(7)` with no text as the level
+  started; the level went on for both.
+- The co-op playlists' picture in Find Match is the missing-image checker.
+- Two phones and private matches were not tried.
+
+## Black Ops online (29 November 2026)
+
+The disc's builds go online through a relay (`MW2_NETWORK=server`; the
+launcher's NETWORK, the Android app's Settings, Network, Online), and the
+relay itself is unchanged: a relay with no playlists of its own is offered
+the build's (`relay/playlists_bo1.info`).
+
+- **The multiplayer** (`bo1mp`) logs on to the publisher's DemonWare lobby
+  and fetches one archive, `online_mp_<language>.wad`, before its Xbox LIVE
+  menu; `online/demonware.cpp` answers both, the archive made of the
+  playlists and `contracts.info` (`T_DW_LOBBY`, `T_DW_WAD`). Before a join it
+  probes the host and reads what the host offers its probes (`T_QOS_DATA`).
+- **Zombies** is the campaign executable's (`bo1`): the same logon,
+  `online_sp_<language>.wad` with `playlists_sp.info`, and Find Match from
+  Zombies, Xbox LIVE.
+- **What a search compares.** The title passes numbers in a search that it
+  has not set on its own listing, and a listing without a number that is
+  asked for is refused; only the ones a listing carries are compared
+  (`T_SEARCH_COMPARES`: `0xC` and `0x10000014` in the multiplayer,
+  `0x10000014` in the campaign executable). The playlist is not among them:
+  **a search finds a lobby of any playlist** and plays what its host chose.
+  The multiplayer and Zombies do not find each other's lobbies.
+- **With no network chosen**, Zombies' Xbox LIVE shows the notice above
+  ("This run has no network, so it cannot go online. ..."): seen on Windows
+  (`proof_notice_pc.png`) and on the AYN Thor (`proof_notice_phone.png`).
+
+Seen through the public relay, two copies on one Windows PC and again a PC
+and the AYN Thor; a pass is both players in the match. Nobody scored.
+
+| Mode | Seen | Evidence |
+|---|---|---|
+| Find Match, Team Deathmatch | both in one match; with the Thor, both scoreboards list both | `proof_bo1_pcpc_match.png`, `proof_bo1_mp_pc_phone.png` |
+| Zombies, Xbox LIVE, Find Match, Kino der Toten | both in one match | `proof_bo1_zombies_pcpc.png`, `proof_bo1_zombies_pc_phone.png` |
+
+Not done: a match to its end, System Link between two machines, private
+matches, two phones.
 
 
 ## Switches
