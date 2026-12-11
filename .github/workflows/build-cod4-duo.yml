@@ -1,0 +1,77 @@
+name: Build CoD4 Duo APK
+
+on:
+  push:
+    branches:
+      - cod4-duo
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MW2_LTO: "OFF"
+      MW2_VERSION_NAME: "0.1.0-duo"
+      MW2_VERSION_CODE: "100"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set build metadata
+        run: |
+          {
+            echo "MW2_BUILD_SHA=${GITHUB_SHA::7}"
+            echo "MW2_BUILD_STAMP=$(date -u +%Y-%m-%d)"
+          } >> "${GITHUB_ENV}"
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Fetch Android dependencies
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          bash android/fetch_deps.sh
+
+      - name: Prepare signing keystore (optional)
+        env:
+          RECOMP_KEYSTORE_B64: ${{ secrets.RECOMP_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${RECOMP_KEYSTORE_B64}" ]; then
+            echo "${RECOMP_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/recomp-release.p12"
+            echo "MW2_KEYSTORE=${RUNNER_TEMP}/recomp-release.p12" >> "${GITHUB_ENV}"
+            echo "Using fixed signing keystore from RECOMP_KEYSTORE_B64"
+          else
+            echo "No RECOMP_KEYSTORE_B64 secret; will re-sign locally with fixed release keystore."
+          fi
+
+      - name: Build CoD4 Duo APK
+        env:
+          MW2_KEYSTORE_PASSWORD: android
+          MW2_KEY_ALIAS: recomp
+          MW2_KEY_PASSWORD: android
+        working-directory: android
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          ./gradlew --no-daemon :app:assembleCod4Tu0Release || (sleep 20 && ./gradlew --no-daemon :app:assembleCod4Tu0Release)
+          cp app/build/outputs/apk/cod4Tu0/release/*.apk "${RUNNER_TEMP}/cod4-recomp-duo.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cod4-recomp-duo-apk
+          path: ${{ runner.temp }}/cod4-recomp-duo.apk
+          retention-days: 14
