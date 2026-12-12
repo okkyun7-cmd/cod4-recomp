@@ -12,8 +12,8 @@ jobs:
     timeout-minutes: 90
     env:
       MW2_LTO: "OFF"
-      MW2_VERSION_NAME: "0.1.0-duo"
-      MW2_VERSION_CODE: "100"
+      MW2_VERSION_NAME: "0.1.17-duo"
+      MW2_VERSION_CODE: "117"
     steps:
       - uses: actions/checkout@v6
         with:
