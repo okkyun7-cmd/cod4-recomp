@@ -49,20 +49,38 @@ folder; `visualqa-out/` is ignored).
    even when it is free; the one it names takes it and removes the file.
 2. Installs the test app and its game code under the package suffix `.vq`
    (`<game>.vq.apk`, `<game>-game.vq.apk`: the debug build, which reads
-   `options.txt`), fresh, beside the owner's app. The executables are copied
-   from the owner's installed game, which is only read, and the game is
-   played from the disc image in the phone's Download folder. Advanced
-   Warfare is not read from the owner's app (its install is eleven
-   gigabytes): its two executables and its install disc's two packages are
-   pushed once to `/sdcard/Download/visualqa-aw` (from a set-up checkout:
-   `aw/tu0/default.xex`, `default_mp.xex` and the two files under
-   `aw/install/content/`), and it is played from the Game Disc's image in
-   Download like the others. The two packages are moved into the test
-   app's `dlc` folder for the run and back when the app is removed: the
+   `options.txt`), fresh, beside the owner's app. The owner's app and its
+   folders are never read: each game's two executables are pushed once to
+   `/sdcard/Download/visualqa-<game>` (`scenarios.TEST_FILES`; from a
+   set-up checkout: `<game>/tu0/default.xex` and `default_mp.xex`), and the
+   game is played from the disc image in the phone's Download folder. A
+   run whose game has no executables there stops with a message that says
+   what to push where; `--owner-files` copies them from the owner's
+   installed game instead (read only), for a run the owner asked for.
+   Advanced Warfare's folder also has its install disc's two packages (its
+   install is eleven gigabytes): the files under `aw/install/content/`,
+   and it is played from the Game Disc's image in
+   Download like the others. The two packages are lent to the test
+   app's `dlc` folder for the run and put back when the app is removed: the
    launcher starts a game only when its setup is whole, which for Advanced
-   Warfare means the install disc's packages beside the game folder, and
-   a copy would be four gigabytes a run. A game whose image or files are
-   not on the phone is skipped and said.
+   Warfare means the install disc's packages beside the game folder. The lend
+   is a copy that is checked, not a `mv`: Download and the app's folder are
+   two mounts, so a `mv` between them is a copy and unlink, and on the Flip 2
+   (3 December 2026, a 2 GB file of random bytes of our own) it ended 1.3 GB
+   long with exit status 0 and the old date when the phone had less free space
+   than the file, and a copy cut after 3 s left 1.3 GB in `dlc` that the `mv`
+   back put over the whole file. That is the signature of the Flip 2's short
+   packages of `visualqa-aw` (the game's log: "is incomplete: 1853.0 of
+   2133.8 MB are there; it is not used"). `Device.lend` writes the sha-256 and
+   size of each package in the marker, needs its size and 256 MB free, copies
+   through a `.part` file, renames it only when size and sha-256 are right and
+   removes the original only then; `Device.restore_lent` (at `remove` and
+   before the next `provision`) keeps a whole file in Download and only
+   deletes the copy in `dlc`, puts back the copy from `dlc` where Download's is
+   missing or short, and stops with the package's name (leaving both) when
+   neither is whole; the app is not removed over it. A lend takes 40 s to 2
+   minutes longer than the `mv` did (two sha-256 reads and a copy for each
+   package). A game whose disc image is not on the phone is skipped and said.
 3. Writes the scenario's switches (`MW2_CONSOLE`, `MW2_INPUT_SCRIPT`,
    `MW2_RUN_SECONDS`, `MW2_REPORT`, `MW2_REPORT_SECONDS`, `MW2_STUTTERS`,
    `MW2_DUMP_FRAMES`) and starts the title.
@@ -79,6 +97,87 @@ folder; `visualqa-out/` is ignored).
 
 A first visit is what is tested: the app is fresh, so its caches are the
 ones a new player has.
+
+An app that is set up by hand is not installed fresh: Black Ops III builds its
+game code on the phone from the disc and its map packs, which takes minutes. Its
+scenarios are `prepared` and name the app by `--suffix` (never the owner's own
+app): the run sets only the preferences that put the
+first-run help, the touch controls and the statistics line out of the picture
+(`device.RUN_PREFS`; the help dims and covers the picture, and every Black Ops III
+gate run until 1 December 2026 was judged through it), keeps everything else the
+app has learnt, and leaves it installed. A scenario that needs a map pack
+(`needs_pack`: The Giant) is skipped, not failed, on a phone without a package of
+that name (read from the package header).
+
+A menu path is a list of steps that each wait for what the screen shows, not for a time: the title's menus
+open when they open (the Flip 2 takes seconds longer than the Thor to load Black Ops III's multiplayer lobby,
+and a script by the clock pressed into the loading and sat in the lobby). The harness takes a picture of the
+screen (`adb screencap`), reads its words with Windows' own text recognition (`screen.py`, `ocr.ps1`: built
+into Windows 10 and 11, nothing to install, so these scenarios run from a Windows PC) and matches them loosely,
+as the recognition mistakes letters. A `Step` waits for a phrase (`!phrase` for one that is gone, `a|b` for
+either), sends its presses live, and lets the menu answer; `only_if` makes a step of a menu that only some
+profiles meet (Choose Specialist, the tutorial a profile that has not chosen one gets: RB, the left stick to
+the right, A, A; the screen decides, not the files of the profile). A wait that runs out fails the run at that
+step, with its name and what the screen read (`step`), and `steps.txt` of the run lists the steps made. The step
+that starts a level (`starts_level`) fixes which `in play at` of the log is the level's: the one after it (the
+zombies' title does not log its own lobby as one on a Flip 2, its opening film is skipped by a step that waits
+for "Press A to skip", and the run is judged from the level).
+
+A step can also check that its menu was left: `passed` is the phrase the screen must show once the step is made
+(`a|b` either, `a&b` both, `&` binding closer than `|`: `choose class|!choose team&!yes no` is a class menu, or a
+screen with neither the team menu nor a dialog), within `passed_timeout` seconds. The press is made again only if
+it did not come, at most `repeat` presses in all, and a menu that is still there then stops the script with the
+step's `fail` name in the report (`never left team select`), not as a scene of another kind. A line of a step's
+`send` that starts with `!` is a console command (`!bots 6`), written as a line of the live script of its own.
+`mw3-bots` is made so (`_MW3_MATCH_STEPS`, built by `_match_menus`): the title, the lobby and Start Game are by the
+clock (they come before the level loads), then the team menu, the class menu and the match are steps; nothing is
+sent before the match is on screen. The first visit of the level holds the title for 15 s on a Mali (the picture
+frozen, the presses kept and made when it ends), and the fixed script's stick holds, meant as walking, then moved the
+menu's cursor onto END GAME on three of three after-side K56 runs of 3 December 2026: the run was a menu scene
+at 4,600 draws a frame and read as a 20% slower renderer. The other scenarios that go through a match's menus are
+made the same way, with the words each title's screens read on the Flip 2 (probe runs of 3 December 2026, every
+screen read logged with its time; the recognition's noise is in the tests, `tests/visualqa_test.py`, which check each
+phrase against every read of the run):
+
+| scenario | menus (steps) | words a menu is known by (any one shows it; it is gone when none of them and none of the dialog's is on screen) | by the clock |
+|---|---|---|---|
+| `mw2-bots` | team select, class select | `choose team`, `auto assign` (the recognition loses `choose team` in some reads and garbles `auto assign` in others, never both); `choose class`, `riot control` | the title (A at 18 s), `map` at 16 s |
+| `cod4-bots` | team select, class select | `choose team`, `auto assign`, `opfor marines`; `choose class`, `pointman marksman` (the class menu's perks, STOPPING POWER and MARTYRDOM, come back on a death screen of the match) | the title, the local match (`onlinegame 0`, `systemlink 1`, `map` at 30 to 33 s) |
+| `waw-bots` | team select, class select | `change team`, `wehrmacht red army`, `auto assign`; `choose class`, `demolitionist infiltrator` (its perks are still in the read of the frame after the menu) | the title, the local match |
+| `aw-match` | team select, class select | `change team`, `spectator`, `sentinel atlas` (`auto assign` reads `assi n`); `change loadout`, `wildcard`; the lobby's `start game` is the dialog | the main menu, System Link, Create Game, Start Game (A at 20 to 54 s) |
+| `ghosts-bots` | team select, class select | `change team`, `auto assign`, `ghosts federation`; `change loadout`, `strike package`; the lobby's `start the match` is the dialog | the main menu down, Local Play, Join Game, Continue, Start Match (A at 20 to 34 s) |
+| `bo1-bots` | class select only: the match opens on CHOOSE CLASS, there is no team menu | `choose class`, `custom 1 custom 2`, `select equipment` | nothing |
+
+Bots come 36 s after the walk begins in the matches that are empty at first (`mw2-bots`, `cod4-bots`, `waw-bots`); in
+`aw-match` the player never fires; in `ghosts-bots` and `bo1-bots` the title's own bots are in the match from its
+start. Still by the clock is what comes before the match loads: the title screen, the main menu and lobby presses of
+Advanced Warfare and Ghosts (their screens read well: MAIN MENU, LOCAL PLAY, START MATCH, SYSTEM LINK, START GAME;
+not made steps yet) and the console lines that load the map. A press there that is lost leaves the match unstarted,
+and the run then fails as `team select` (its wait runs out), not as play; the walk's stick, which a menu cannot take, is
+written only once the match is on screen. `aw-shadows` and
+`ghosts-extinction` have the same menus as `aw-match` and `ghosts-bots` and still press by the clock too. The menus
+had stood long on screen before the clock's first A (Advanced Warfare's team menu 38 s, Black Ops' class menu 50 s on
+the Flip 2).
+
+One read of a frame is not a verdict: the recognition loses a menu's words now and then, and on two of six Thor runs
+of `mw3-bots` (`mb-f1`, `mb-f3`, Thor120Sweep's gate) one read without the menu's words (a garbled or a transitional frame; the recordings show CHOOSE TEAM on screen) right after CHOOSE TEAM was taken for a screen already past it, nothing
+was pressed, and the walk's stick moved the cursor of the team menu for 20 s of what was judged as play (both runs
+PASSED; `steps.txt` lacked "team select" and "class select", the recordings showed the menu). A step with `only_if`
+and `passed` now takes its menu for gone only when three more reads, 0.7 s apart, do not show it either (`stays`),
+and a `passed` screen counts only when it stays on the next two reads (`wait_stable`). An `only_if` of several words
+(`a|b|c`, a menu known by any of them) is gone only when none of them is on screen (`screen.absent`: `!a&!b&!c`;
+`!a|b|c` reads "no a, or b, or c", which three reads of the menu itself satisfy through `b`, so one read that lost all
+its words would have been confirmed as the menu gone).
+A menu that really was gone
+is listed in `steps.txt` as "team select (passed without a press)", so every PASS lists the same steps. The play
+window of a scenario whose menus are steps begins at the second the game read the live script of the step marked
+`begins_play` ("in the match": the walk; the game logs it as `input: live at <second> s`), if that is later than the
+scenario's `play_from`: a slow phone's menu seconds are not measured as play. The second is the log line's own time,
+not the `<second>` in it: the title's input clock started 14.58 s after the log's in a Black Ops III run on the Thor
+(`input: live at 90.90 s` was written at 105.478 s, after the first world frame at 94.849 s), and `bo3-bots` was judged
+from the first world frame, which is the team intro's standstill of 5.2 s (`no world frame for 5.2 s`). `bo3-bots`
+now waits for the screen to read "choose class" after Start Game (the map loads, the team intro stands still, then
+the class menu) and plays from the A that takes the class.
 
 ### Building the test apps
 
@@ -129,20 +228,54 @@ with what they were measured against.
 | `pacing` | after the first 30 seconds of play, more than 5% of the seconds have under half the frames the run is held to or a frame of 250 ms | |
 | `pop-in` | after the first 30 seconds of play, the renderer still stops to read new textures in more than half the seconds | a fresh install reads them in about a tenth |
 | `driver` | the run was not on the driver asked for (the Turnip the build carries, unless `--driver system`) | |
+| `no-level` | a scenario that names its level (Black Ops III's) has fewer `in play at` lines in the log than the level needs: a menu kept the script in the lobby, whose frames count as play | a fresh profile's Choose Specialist held a run for 190 s and `bo3-bots` passed it with "nothing found" |
+
+Where a scenario says it rains (`bo3-soe`) a drop close to the camera is a bright
+bar for one frame, in neither neighbour: a patch brighter than the frames either side,
+at most 6% of the width and five times higher than wide, is a `note` from
+`local-flicker` and not a failure (`Thresholds.streak_wide`, `Context.rain`). The one
+measured was 19 by 175 pixels of 480 by 270 (1.6% of the frame) with the view standing,
+and thin ones of 7 by 27 to 39 in the same second, in the pictures round it too. A broad,
+squat or darker patch on that map is judged as before.
+
+Where a scenario says its map has a wall built of blocks a block's size
+(`Context.block_wall`), a lattice the block check finds there is that wall when it
+moves with the picture. The renderer's blocks stand on the frame's own grid, or come
+and go on it, however the view moves; a wall's blocks go with the view, and so does
+what is round them. `frames.lattice_moved` looks for a frame's blocks in the frame
+before, at every shift up to 16 pixels of the 960-wide picture the block check reads:
+where at least 80% of them stood out the same way at one shift, and what is round
+them (one block's side, their own pixels left out) is as alike there as a
+correlation of 0.85, they moved that far, with the picture. A run of lattice frames
+whose blocks moved so, 2 pixels of a frame 1920 wide or more, in at least half of its
+frames is a `note` (`Thresholds.block_wall_moved`, `block_wall_share`). Blocks that
+were not in the frame before (drawn alone or left out in that frame), that stood, or
+that are found a whole block along (`frames.BLOCK_STEP_SLACK`: the grid's own blocks
+coming back where others were) are judged there as anywhere else, and so is a wall
+passed in a turn faster than the reach. With the exception on, the lattices recorded
+on the phone's own driver fail as they do without it: Modern Warfare 3's Dome's 246
+lattice frames had 5 whose blocks were found in the frame before with what was round
+them, all standing or a block along; Call of Duty 4's Bog's none. Single pictures
+have no frame before. The drawn cases are in `tests/visualqa_test.py`.
+
 
 `first-visit` (slow seconds in the first 30 of play) and `pop-in` below its
 limit are said and do not fail: a fresh install compiles and reads what it
 has never seen.
 
 **Black Ops III's zombies end by design.** A scripted player who only walks
-goes down, and alone that ends the game: the Game Over screen stands over a
-still picture, then come the After Action Report and the lobby, which draw no
-world. The log says when: the first `dw: kept stats_zm` line in play (after an
-`in play at`, outside a stall) is the title keeping the player's zombies stats
-as the game ends (`GameLog.game_over_at`; in four runs on the Thor it came 0.6
-to 3.4 s after the picture turned red, before the Game Over screen). From then a
-`frozen` picture and a `stall` are notes; everything before, and every other
-check after, is judged as before.
+goes down about 40 s after the spawn, and alone that ends the game: the picture
+turns red (the last-stand view), the Game Over screen stands over it, then come
+the After Action Report and the lobby, which draw no world. The log says when:
+the first `dw: kept stats_zm` line in play (after an `in play at`, outside a
+stall) is the title keeping the player's zombies stats as the game ends
+(`GameLog.game_over_at`; in six runs on the Thor and the Flip 2 it came 0.6 to
+3.4 s after the picture turned red). From then a `frozen` picture and a `stall`
+are notes, and from `Thresholds.down_lead` (3.5 s) before it `local-flicker` and
+`missing` only remark, as in a fight (`combat_from`): the picture is the
+last-stand view, a Game Over screen drawn over it, and menus, not a world a
+flash can be judged in. `flicker` still judges the whole frame there, and everything
+before that second is judged as before.
 
 What is left out, and why:
 
@@ -195,6 +328,9 @@ burst of fire every twelve seconds).
 | `aw-campaign` | Advanced Warfare, Induction | nothing |
 | `aw-match` | Advanced Warfare, Riot in a private match, empty | the whole run |
 | `aw-shadows` | Advanced Warfare, Solar in a private match, empty, with the sun's shadows on (`MW2_SHADOWS=1`; they are off by default where a phone runs above 60 frames a second or has an Adreno 6xx) and the player standing still twelve seconds in every twenty-four | the whole run |
+| `bo3-soe` | Black Ops III, Shadows of Evil, in the app that is set up (`--suffix`): the street from the spawn to the player going down; the walk is written live when the log says the level is in play, and zombies are on screen 20 s after it | the 20 s after the level is in play |
+| `bo3-giant` | Black Ops III, The Giant (a map pack's: skipped on a phone without the package named "The Giant"), the same way | the same |
+| `bo3-bots` | Black Ops III, Combine, Team Deathmatch, local, with three bots a side: Play Local, Multiplayer, Setup Game, Setup Bots, Start Game, written live from the lobby; the match is the log's third level and opens on Choose Class | nothing: a fight throughout |
 
 Every other check (`flicker`, `blocks`, black and white frames, `frozen`,
 stalls, pacing, the driver) judges every scenario from its start of play to
@@ -478,6 +614,32 @@ of a written frame). Nothing of the renderer's is missing in such a frame;
 a player's app writes no frames. `D:\recomp\FlickerFix` has the runs,
 `episodes.py`, `short.py` and `oneframe.py`.
 
+## Black Ops III: what each failure of the release gates was
+
+Every Black Ops III gate before 2 December 2026 failed some of its three scenarios
+(`bo3-soe`, `bo3-giant`, `bo3-bots`) and was passed on "the same classes as last
+time". They were not in the repository (the gate ran a copy of a script), were
+judged through the app's first-run help on the apps set up by hand for them, and
+timed their walk by fixed seconds against a map that loads in 53 to 105 s. Each
+failure, looked at in its frames and the frames beside them:
+
+| failure | class | evidence | action |
+|---|---|---|---|
+| Thor `soe`: `frozen` 2.5 s at 106.4 s (v0.1.4 gate) | checker | the picture is the level's opening black (the log's `in play at` 104.5 s) under the app's "Before you play" dialog, so not black to the check; every second of the run's recording has the dialog | the run sets `seenGameHelp`; the opening fade is a note on the clean run (the v0.1.3 gate's black and frozen at 103.5 s are notes with the present rules) |
+| Thor `soe`: `local-flicker` at 149.2 s | checker | After Action Report and the lobby behind the dialog, 5 s after the player went down (`kept stats_zm` at 144 s) | single-frame checks only remark from 3.5 s before the game ended (`down_lead`) |
+| Flip `soe`: `local-flicker` 3.8% at 113.6 s | checker, not proven | the recording is under the dialog and the touch controls; the frame difference is the whole view turning in the rain; the clean Thor run's flicker of the same kind is a rain drop | not rerun on the Flip; the rain rule and the clean picture apply to its next run |
+| Flip `giant`: `no-play` | checker | the Flip's app has two map packages, not the four of the Thor's: no "The Giant" among them, so the log never opens `zm_factory` (the Thor's does) and the lobby never leaves the menu | `needs_pack`: skipped on a phone without the pack; the Flip's app now has the Giant's packages too (`2CCE…` The Giant, `D028…` Awakening, beside the two compatibility packs), and `bo3-giant` runs there: in play at 77.6 s, the game over at 135.8 s, 57.6 frames a second |
+| Thor `giant` (v0.1.3): `local-flicker` 125.8 s and `stall` 151.1 s | stall: checker; flicker: open | the stall is the game ended (`kept stats_zm` at 127.3 s); the flicker is one frame of a pale polygon at the bottom of the last-stand view (the player was down, the picture red), 1.5 s before the game ended, not at a stutter, not seen again in the Thor's runs of 0.1.4 | a note now (`down_lead`); a real one-frame draw in the last-stand view cannot be told from here, and no later run has it |
+| K56 `bots`: stuck at Choose Specialist | checker | a fresh profile's tutorial waits for RB, then the left stick, then A twice; the scripted A presses did nothing for 190 s | the Choose Specialist steps, made when the screen shows it, and the `no-level` check |
+| Thor and Flip `bots`: "PASS" (v0.1.3 and v0.1.4 gates) | checker, and they never tested a match | every one of those runs, Thor and Flip, sat on Choose Specialist for the 90 s it was recorded (v0.1.3's with no dialog over it): the log's second `in play at` is that menu. The console `lobbyLaunchGame` does not start a match: A from the lobby reaches Public Match ("Searching for game", nobody to find). A Combine match with bots is the local one: main menu Play Local, its dialog, Multiplayer, Setup Game, Setup Bots (three a side, with the right arrow on Black Ops and CDP), back, Start Game. On the Flip 2 a script by the clock then failed in its turn: the lobby loads 12 s later there, and the A at 51 s and the steps after it landed in the loading | `bo3-bots` is that path as steps that wait for the screen (above), the match the log's third `in play at`, 260 s long; a Flip 2 got to Start Game at about 170 s and into the match at 183 s. Look at the recording of a first run of a new menu path: a Freerun and a Store menu once passed as "nothing found" |
+| Thor `giant`: `flicker` 10.6 to 16.3 levels at 60.1 s | checker | the Giant's opening film (the level's `in play at` 60.4 s, "Press A to skip") cuts: one picture between two black ones | a note: a whole-frame flash between two black frames in a level's opening is said, not failed |
+| Thor `giant`: `local-flicker` 62.5% at 73.8 s | checker (the title's own, on the PC build too) | the whole view is another one for a single frame (the camera a little off; the frames either side alike), 13 s after the level began and before any shot, no pipeline missing and no draw skipped in the second. The Windows build (`bo3zm.exe`, the same disc, packs and walk, every frame written after the level came into play, 2029 frames) has three such frames: 5762 (the view looking elsewhere), 6596 and 6928 | `view_jumps` (`bo3-giant`): a patch of 30% of the frame or more is a note |
+| Thor `giant`: `local-flicker` 1.5% at 72.2 s | open | a puff of white particles by a wall, in the next frame too; looks like an emitter, not proven (no such frame in the PC run's 2029) | not hidden: the run fails on it |
+| every scenario: judged from fixed seconds | checker | `soe` on a warm app came into play at 60.5 s, the player went down at 101.9 s and the judged part (from 100 s) was the Game Over screen: a pass of nothing | the walk is live and the judging starts at the level's `in play at` |
+| Thor `soe` (new run): one `local-flicker` 1.6% at 68.6 s | checker | a rain drop close to the lamp, 4% of the width and 65% of the height, brighter than both neighbours; thin ones in the pictures round it | the rain rule (`bo3-soe` only) |
+
+The one fault left is the Giant's 72.2 s particle puff, and the last-stand frame of v0.1.3 is unexplained. Neither is a bug the pictures prove.
+
 ## Calibration
 
 `tools/visualqa/calibration.json` lists the labelled recordings: which
@@ -504,8 +666,11 @@ On 27 November 2026, with the numbers in `Thresholds` and `frames.py`:
 | a post or a pillar passed too close to be in either neighbouring frame (Riot strafed past on the Flip 2 twice, Solar on the Thor) | 3 | 3 passed |
 | Riot on the Thor, whose perforated screen of square holes 16 to 18 px a side the block check took for a lattice | 1 | passed |
 | Solar on the Thor, where a pillar strafed past close by filled a column of regions with its colour and the missing check took it for ground gone | 1 | passed |
+| a zombies map on the Flip 2 whose walls of glass blocks of the renderer's block size the block check counts as lattices, the scenario saying the map has such walls (`block_wall`) | 2 | 2 passed |
 
-16 of 16 faulty recordings caught (the Flip 2's blue band on Solar, `f39fd7b`, added) and 29 of 29 clean ones passed: recall
+16 of 16 faulty recordings caught (the Flip 2's blue band on Solar, `f39fd7b`, added) and 31 of 31 clean ones passed (the
+two runs with walls of glass blocks added on 8 December 2026, when the whole set was measured again for
+`lattice_moved`: the other 45 gave what they gave before): recall
 1.00, precision 1.00, by recording. The set is small, and nothing in it is
 a black world, a washed frame, a frozen picture or missing ground in a
 recording of a real run: those checks are tested on drawn pictures alone

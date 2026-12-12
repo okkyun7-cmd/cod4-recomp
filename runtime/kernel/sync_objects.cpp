@@ -3,11 +3,14 @@
 #include <ppc_recomp_shared.h>
 #include "../pacing_trace.h"
 #include "kernel.h"
+#include "last_error.h"
 #include "objects.h"
 #include "../guest.h"
 #include "../log.h"
 #include "../crash.h"
 #include "../diagnostics.h"
+#include "../processor_share.h"
+#include "../title.h"
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -107,6 +110,20 @@ namespace
             return true;
         }
     };
+
+    // A title's wait, over: held here while the game is held (kernel::HoldWhileAway), however it ended. The
+    // pause gate held a thread only where its wait ran out of time, so a thread that waits for a timer or an
+    // event that is signalled before that never reached it: Modern Warfare 2's audio update (guest thread 4,
+    // sub_82378378) waits on a waitable timer of 10 ms, which the runtime's timer thread signals whatever the
+    // gate does, and went round at 9% of a core with the screen off. The runtime's own waits (sync.cpp's
+    // critical sections, threads.cpp's start gate) are not a title's loop and are not held. A game kept for
+    // the others (away::Keep, Leave) is not held at all.
+    uint32_t GuestWait(Dispatcher* const* objects, uint32_t count, bool all, const int64_t* timeout)
+    {
+        const uint32_t result = Wait(objects, count, all, timeout);
+        HoldWhileAway();
+        return result;
+    }
 }
 
 PPC_FUNC(__imp__NtCreateEvent)
@@ -134,6 +151,20 @@ PPC_FUNC(__imp__NtSetEvent)
 
 PPC_FUNC(__imp__NtClearEvent)
 {
+#if T_DATA_Processor1Free
+    // The job worker's hold on the console's hardware thread 1 (processor_share.h):
+    // not taken, so the event stays set and no thread that shares it waits.
+    if (processor_share::IsHold(ctx.r3.u32, uint32_t(*GuestPtr<be32>(T_DATA_Processor1Free))))
+    {
+        const bool kept = processor_share::Kept();
+        static std::atomic<bool> told{ false };
+        if (!told.load(std::memory_order_relaxed) && !told.exchange(true, std::memory_order_relaxed))
+            LOGI("sync: the job worker on the console's hardware thread 1 %s the threads that share it"
+                 " (event %08X%s)", kept ? "holds" : "does not hold", ctx.r3.u32,
+                 kept ? ", MW2_SHARE_PROCESSOR" : " stays set; MW2_SHARE_PROCESSOR=1 has it hold them");
+        if (!kept) { ctx.r3.u64 = X_STATUS_SUCCESS; return; }
+    }
+#endif
     auto event = LookupHandleAs<Event>(ctx.r3.u32);
     if (!event) { ctx.r3.u64 = X_STATUS_INVALID_HANDLE; return; }
     event->Reset(crash::CurrentThreadName(), uint32_t(ctx.lr));
@@ -223,7 +254,7 @@ PPC_FUNC(__imp__NtWaitForSingleObjectEx)
     const int64_t* timeout = ReadTimeout(ctx.r6.u32, storage);
     Blocked blocked(ctx.r3.u32, uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects, 1, false, timeout);
+    ctx.r3.u64 = GuestWait(list.objects, 1, false, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -286,7 +317,7 @@ PPC_FUNC(__imp__NtWaitForMultipleObjectsEx)
     const int64_t* timeout = ReadTimeout(ctx.r8.u32, storage);
     Blocked blocked(handles[0], uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects, count, ctx.r5.u32 == 0, timeout);
+    ctx.r3.u64 = GuestWait(list.objects, count, ctx.r5.u32 == 0, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -313,7 +344,7 @@ PPC_FUNC(__imp__KeWaitForSingleObject)
     const int64_t* timeout = ReadTimeout(ctx.r7.u32, storage);
     Blocked blocked(ctx.r3.u32, uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects, 1, false, timeout);
+    ctx.r3.u64 = GuestWait(list.objects, 1, false, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -335,7 +366,7 @@ PPC_FUNC(__imp__KeWaitForMultipleObjects)
     const int64_t* timeout = ReadTimeout(ctx.r9.u32, storage);
     Blocked blocked(objects[0], uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects, count, ctx.r5.u32 == 0, timeout);
+    ctx.r3.u64 = GuestWait(list.objects, count, ctx.r5.u32 == 0, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -414,6 +445,7 @@ PPC_FUNC(__imp__NtReleaseSemaphore)
 
 PPC_FUNC(__imp__NtClose)
 {
+    kernel::NoteLastError(ctx, "NtClose");
     ctx.r3.u64 = CloseHandle(ctx.r3.u32) ? X_STATUS_SUCCESS : X_STATUS_INVALID_HANDLE;
 }
 

@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s 不完整：请从主机重新复制。</string>
     <string name="dlc_check_other_game">%1$s 属于另一款游戏（%2$s），不是这款。</string>
     <string name="dlc_check_other_kind">%1$s 不是本游戏的地图包或游戏更新。</string>
+    <string name="dlc_check_wrong_update">%1$s 是游戏更新 %2$d，但本应用需要游戏更新 %3$d（文件名为 %4$s）。</string>
+    <string name="dlc_check_unneeded_update">%1$s 是游戏更新。本游戏不需要任何更新：它直接使用光盘，请不要添加该更新。</string>
     <string name="dlc_check_not_a_package">%1$s 不是来自主机硬盘的数据包。</string>
     <string name="dlc_check_twice">%1$s 有两份，将使用较新的那份。</string>
+    <string name="dlc_unusable">%1$s 已列出，但无法使用：%2$s。请从主机重新复制。</string>
+    <string name="dlc_unusable_table">无法读取其文件表</string>
+    <string name="dlc_unusable_file">%1$s 超出了数据包的末尾</string>
     <string name="aw_install_disc_needed">游戏光盘已设置好。现在请选择第二张光盘（安装光盘）的镜像：游戏也需要它的文件。</string>
     <string name="aw_game_disc_needed">安装光盘已设置好。现在请选择游戏光盘的镜像。</string>
     <string name="install_failed">安装未完成：\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">逐项调整预设的设置：分辨率、帧率上限、阳光阴影、渲染倍数、动态分辨率和图形驱动。修改任意一项后，预设会变为“自定义”。</string>
     <string name="section_advanced">高级画面设置</string>
     <string name="advanced_intro">分辨率、帧率上限和阳光阴影也可以在游戏中通过游戏自己的菜单修改，并立即生效。渲染倍数、动态分辨率和图形驱动会在下次启动游戏时生效。</string>
+    <string name="advanced_intro_mali">帧率上限和阳光阴影也可以在游戏中通过游戏自己的菜单修改，并立即生效。分辨率缩放（在这款芯片上决定 3D 场景的大小）、渲染倍数、动态分辨率和图形驱动会在下次启动游戏时生效。</string>
     <string name="advanced_back">返回画面设置</string>
     <string name="resolution">分辨率缩放：%1$d%%</string>
     <string name="resolution_hint">画面按屏幕像素的这一比例渲染，再由屏幕放大显示。设为 60 到 75% i.e. 接近主机原本的画面。</string>
+    <string name="resolution_mali">分辨率缩放（3D 场景）：%1$d%%</string>
+    <string name="resolution_hint_mali">在这款图形芯片（Mali）上，这一项决定的是 3D 场景的大小，而不是整个画面：场景绘制时最大的宽度。在你拖动滑块之前，场景和以前一样绘制：完整大小，只有图形芯片跟不上时才会缩小。值越低，场景一开始就越小，最低 35%。菜单和 HUD 保持清晰。需要重启游戏。</string>
     <string name="render_scale">渲染倍数：%1$dx</string>
     <string name="render_scale_hint">以主机两到三倍的宽度和高度渲染所有内容，边缘更锐利，但图形芯片负载会增加到两到四倍。需要重启游戏。</string>
     <string name="scene">动态分辨率：%1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">太阳投射的阴影会占用一帧五分之一或更多的时间。“自动”会在半分钟游戏中帧率仍有余量时开启阴影；“开”会以较低帧率保留阴影；“关”则从不绘制。</string>
     <string name="small_gpu">小型图形芯片模式：%1$s</string>
     <string name="small_gpu_hint">适用于图形芯片较小的手机和掌机。游戏以较小的画面绘制（包括菜单和 HUD），再由屏幕放大：画面更柔和，速度更快。自动会在单核或双核的 Mali 芯片上开启。下次启动游戏时生效。</string>
+    <string name="picture_shape">画面比例：%1$s</string>
+    <string name="picture_shape_hint">16:9 是主机的画面。4:3 是游戏自带的 4:3 模式：菜单、HUD 和视野按 4:3 屏幕排布，画面显示在两侧黑边之间（开启“填满屏幕”时会拉伸到边缘）。下次启动游戏时生效。</string>
     <string name="depth_of_field">景深：%1$s</string>
     <string name="depth_of_field_hint">游戏对焦外画面的模糊效果，比如用瞄具瞄准时近处物体变模糊。“关”会去掉它：在用到景深的场景中，每帧可省下一到两毫秒的图形芯片时间，画面也更清晰。</string>
     <string name="menu_depth_of_field">景深</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">转动手机即可转动视角，与手指或手柄摇杆的操作叠加：左右像指南针一样转动，上下通过倾斜手机顶边。选择“瞄准时”则仅在按住瞄准时生效。</string>
     <string name="gyro_sensitivity">陀螺仪灵敏度：%1$.2f×</string>
+    <string name="invert_gyro_horizontal">陀螺仪：反转左右视角</string>
+    <string name="invert_gyro_hint">只反转陀螺仪的左右方向，作用在上面两个开关（同时作用于手指和陀螺仪）之上。适用于陀螺仪左右方向转反的设备：把设备向右转，画面却向左转，而上下方向正确，例如 Retroid Pocket Flip 2。默认关闭。</string>
     <string name="gyro_missing">此设备没有可供应用读取的陀螺仪。</string>
     <string name="edit_controls_where">屏幕按键需在游戏中编辑：暂停并选择“编辑操控”。</string>
     <string name="forget_install">忘记已安装的文件</string>
@@ -407,12 +419,18 @@
     <string name="menu">菜单</string>
     <string name="resume">继续游戏</string>
     <string name="edit_controls">编辑操控</string>
+    <string name="menu_button">菜单按钮</string>
+    <string name="menu_button_shown">显示</string>
+    <string name="menu_button_hidden">隐藏</string>
+    <string name="menu_button_hint">关闭后会隐藏游戏右上角的菜单按钮。此后可在屏幕上同时按 ◀◀ 和 ▶、在手柄上同时按 Select 和 Start,或使用返回键打开菜单。</string>
+    <string name="menu_hidden_notice">菜单已隐藏。要打开它,请同时按 ◀◀ 和 ▶(手柄上为 Select + Start)或使用返回键。</string>
     <string name="edit_controls_short">编辑</string>
     <string name="menu_graphics">画面</string>
     <string name="menu_gamepad">实体手柄</string>
     <string name="menu_bots">我的对局中的机器人</string>
     <string name="menu_bots_none">无</string>
     <string name="menu_resolution">分辨率缩放</string>
+    <string name="menu_resolution_mali">分辨率缩放（3D 场景）</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">锐化</string>
     <string name="menu_fps_limit">帧率上限</string>
@@ -466,6 +484,9 @@
     <string name="picture_wrong_title">画面不正常吗？</string>
     <string name="picture_noise">游戏正在运行，但画面已经 20 秒看起来像噪点。</string>
     <string name="picture_flat">游戏正在运行，但屏幕已经一分钟只有一种颜色。</string>
+    <string name="title_stopped_title">游戏停住了</string>
+    <string name="title_stopped_message">游戏在启动过程中停住了：屏幕已经一分钟只有一种颜色，游戏本身已有 %1$d 秒没有继续运行。这不是图形驱动的问题，换别的驱动也没有用。\n\n请重新启动游戏。如果再次停住，请发送日志。\n\n“分享日志”会发送错误报告所需的信息。</string>
+    <string name="title_stopped_restart">重新启动</string>
     <string name="picture_fine">画面正常</string>
     <string name="driver_share_label">作为图形驱动导入</string>
     <string name="import_driver_link">从链接导入</string>
@@ -481,6 +502,7 @@
     <string name="driver_testing">正在测试 %1$s\u2026</string>
     <string name="driver_test_passed">%1$s 已在这部手机上通过测试，正在使用。</string>
     <string name="driver_test_failed">这个驱动在这部手机上未通过测试，没有被选用：\n\n%1$s</string>
+    <string name="driver_test_no_verdict">这个驱动的测试在这部手机上没有完成，这并不能说明驱动的好坏，它没有被选用：\n\n%1$s\n\n可以再测试一次，或者仍然使用。</string>
     <string name="driver_use_anyway">仍然使用</string>
     <string name="driver_status_good">已在这部手机上显示出游戏画面</string>
     <string name="driver_status_ok">已在这部手机上通过测试</string>
@@ -514,6 +536,12 @@
     <string name="stats_line">%1$.0f fps   纹理 %2$d MB   %3$d×%4$d</string>
     <string name="run_channel">游戏正在运行</string>
     <string name="run_working">运行中。离开应用不会结束游戏。</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">你不在时已暂停。打开游戏即可继续。</string>
+    <string name="run_kept_host">你离开期间，对局会继续为其他玩家保留。%1$d 分钟后结束。</string>
+    <string name="run_kept_guest">你离开期间仍留在对局中。%1$d 分钟后你将退出。</string>
+    <string name="run_ended">对局已结束：你离开期间只能保留一段时间。打开游戏即可继续。</string>
+    <string name="run_end_match">结束对局</string>
     <string name="edit_pick_one">点按按键即可选中，拖动可移动，双指缩放可调整大小。</string>
     <string name="edit_selected">%1$s — 拖动可移动，双指缩放可调整大小</string>
     <string name="edit_selected_fixed">%1$s — 拖动可移动</string>
@@ -557,6 +585,7 @@
     <string name="build_name_multiplayer">多人游戏</string>
     <string name="build_name_update">带有你的游戏更新的多人游戏</string>
     <string name="build_update_missing">游戏更新已不在 DLC 文件夹中：请在“添加 DLC”中重新添加。</string>
+    <string name="build_update_hint">本应用需要游戏更新 %1$d（文件名为 %2$s）。如果你添加的就是它，请从主机重新复制：损坏或中途截断的文件也会以同样方式失败。</string>
     <string name="build_step_prepare">正在解压工具链：第 %1$d 个文件，共 %2$d 个</string>
     <string name="build_step_toolchain">正在下载工具链包：%1$d / %2$d MB</string>
     <string name="build_step_recompile">正在重新编译%1$s</string>
@@ -639,6 +668,8 @@
     <string name="setup_disc_incomplete">这是 %1$s，但缺少光盘的一部分内容（多人游戏）。请选择你光盘的完整 .iso 文件。</string>
     <string name="setup_disc_version">这是 %1$s，但其中的可执行文件是版本 %2$s，而此应用支持的是版本 %3$s（其他地区、其他版本或其他压制批次的光盘）。请选择受支持光盘的镜像。</string>
     <string name="setup_disc_version_found">这是 %1$s，但其中的可执行文件是版本 %2$s，此应用不支持该版本（其他地区、其他版本或其他压制批次的光盘）。</string>
+    <string name="setup_disc_version_newer">这是 %1$s，但其中的可执行文件是版本 %2$s，比本应用支持的版本 %3$s 更新。这是光盘的较晚压制版或再版，或是已合并游戏更新的镜像。本应用只支持其所基于的 %4$s 版本的原始压制光盘。请选择该光盘的镜像。</string>
+    <string name="setup_disc_version_older">这是 %1$s，但其中的可执行文件是版本 %2$s，比本应用支持的版本 %3$s 更旧（早期压制版）。本应用只支持其所基于的 %4$s 版本。请选择该光盘的镜像。</string>
     <string name="setup_disc_altered">这是 %1$s，但其中的 %2$s 与光盘上的不一致：文件在制作镜像时被改动或损坏。请用你的光盘重新制作 .iso 文件。</string>
     <string name="setup_disc_permission">Android 不再允许此应用读取 %1$s：读取权限已被收回。请重新选择 .iso 文件。</string>
     <string name="setup_disc_unreadable">无法把 %1$s 读到末尾（%2$s）。文件可能已损坏，或它所在的存储卡或硬盘出了故障。请重新选择，或先把它复制到手机自己的存储空间。</string>
@@ -658,11 +689,13 @@
     <string name="disc_check_use">仍然使用</string>
     <string name="disc_check_hashing">正在将你的 .iso 文件与受支持的光盘比较：%1$d%%</string>
     <string name="disc_check_same">你的 .iso 文件与受支持的光盘完全相同（已核对 SHA-256）。</string>
+    <string name="wrong_disc_lead">这不是受支持的光盘（%1$s）。请使用该版本的光盘副本。</string>
+    <string name="wrong_disc_checking">设置仍在将你的 .iso 文件与受支持的光盘（%1$s）比较，所以还不能判断这是不是原因。</string>
     <string name="disc_check_differs">你的 .iso 文件与受支持的光盘大小相同，但内容不同（SHA-256）：可能已损坏，或是另一批次光盘的镜像。如果游戏因光盘读取错误而停止，请用你自己的光盘重新制作 .iso 文件。</string>
     <string name="setup_build_heading">构建游戏</string>
     <string name="setup_build_heading_update">重新构建游戏</string>
-    <string name="setup_build_sentence">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。通常需要 3 到 15 分钟。如果 Android 询问通知权限，请允许：通知会显示构建进度。</string>
-    <string name="setup_build_sentence_tools">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。通常需要 3 到 15 分钟。\n\n首次构建时，应用会下载构建工具（约 45 MB），Android 会询问三件事。通知：点按“允许”。安装未知应用：点按“设置”，开启“允许来自此来源的应用”，然后回到这里。安装此应用：点按“安装”。</string>
+    <string name="setup_build_sentence">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。在较新的手机上通常需要 3 到 15 分钟，在 Skyth K56 这类较慢的手机上需要 10 到 41 分钟。如果 Android 询问通知权限，请允许：通知会显示构建进度。</string>
+    <string name="setup_build_sentence_tools">应用现在会在这台设备上用你的光盘构建 %1$s，包含战役和多人游戏。在较新的手机上通常需要 3 到 15 分钟，在 Skyth K56 这类较慢的手机上需要 10 到 41 分钟。\n\n首次构建时，应用会下载构建工具（约 45 MB），Android 会询问三件事。通知：点按“允许”。安装未知应用：点按“设置”，开启“允许来自此来源的应用”，然后回到这里。安装此应用：点按“安装”。</string>
     <string name="setup_build_sentence_update">此次应用更新需要用你的光盘重新构建 %1$s，需要几分钟。你的存档和设置会保留。</string>
     <string name="setup_build_begin">构建游戏</string>
     <string name="setup_build_running">正在用你的光盘构建 %1$s：战役和多人游戏。</string>
@@ -684,6 +717,13 @@
     <string name="setup_build_download">无法下载构建工具。请检查网络连接，然后点按“重试”。</string>
     <string name="setup_build_tools_refused">构建工具未安装。请点按“重试”。Android 询问时，点按“设置”，如有需要请开启“允许来自此来源的应用”，然后返回这里，点按“安装”。</string>
     <string name="setup_retry">重试</string>
+    <string name="tools_stuck_title">构建工具未安装</string>
+    <string name="tools_stuck_failed">Android 没有安装构建工具（%1$s）。在某些手机上，安装询问从不出现或无法回答。你的光盘和文件都没有问题。</string>
+    <string name="tools_stuck_unanswered">Android 关于安装构建工具的询问已等待你回答一段时间了。在某些手机上它从不出现或无法回答。你的光盘和文件都没有问题。</string>
+    <string name="tools_try_again">重试</string>
+    <string name="tools_open_install_settings">打开安装设置</string>
+    <string name="tools_install_by_hand">手动安装</string>
+    <string name="tools_by_hand_steps">1. 点按“手动安装”：浏览器会下载 recomp-toolchain.apk。\n2. 打开下载的文件并点按“安装”，然后回到这里：构建会自动继续。</string>
     <string name="setup_share_log">分享日志</string>
     <string name="build_notice_title">正在构建游戏</string>
     <string name="build_done_notice">游戏已构建完成。点按即可开始游戏。</string>
@@ -745,7 +785,8 @@
     <string name="hud_lan">局域网中发现的玩家：%1$d</string>
     <string name="console_title">控制台命令</string>
     <string name="console_run">运行</string>
-    <string name="console_hint">例如 god、give all、cg_fov 85、cg_drawFPS 1…</string>
+    <string name="console_hint">例如 god、give all、cg_fov 85…</string>
+    <string name="console_hint_no_cheats">例如 cg_fov 85…</string>
     <string name="console_fov_wide">广视角（85°）</string>
     <string name="console_fov_default">默认视角（65°）</string>
     <string name="console_show_fps">显示 FPS</string>
@@ -772,4 +813,16 @@
     <string name="driver_rescue_keep">保留我的</string>
     <string name="status_disc_not_set">%1$s 从它的 .iso 文件运行，但尚未设置：游戏文件夹里只有可执行文件，在原来的位置和 Download 中都没有找到 .iso 文件。请重新选择；你的存档会保留。</string>
     <string name="choose_disc_image">选择 .iso 文件</string>
+    <string name="notice_preparing_graphics">正在为此关卡准备图形(仅首次进入)…</string>
+    <string name="driver_gate_title">这部手机的图形驱动暂时无法运行游戏</string>
+    <string name="driver_gate_message">应用用这部手机的图形驱动画了一张小的测试图，结果不对（%1$s）。\n\n游戏很可能会显示黑屏，或只显示部分画面。问题出在手机图形芯片的驱动上，不是你的操作造成的（%2$s）。\n\n请点“分享日志”并发给我们，这样才能让游戏在这款芯片上运行。你仍然可以按现状试玩。</string>
+    <string name="driver_gate_try">仍然尝试</string>
+    <string name="driver_checking">正在检查这部手机的图形驱动…</string>
+    <string name="graphics_check_title">此手机无法运行游戏</string>
+    <string name="graphics_check_message">任何设置或其他图形驱动都无法补上游戏渲染器在这里需要的功能。这些游戏需要骁龙 865 或更高，或 Mali-G57 或更新的芯片。\n\n图形芯片：%1$s\n驱动：%2$s\n缺少：%3$s\n\n如果你认为判断有误，请点按“仍然继续”。</string>
+    <string name="graphics_check_continue">仍然继续</string>
+    <string name="device_lost_message">图形驱动 %1$s 丢失了图形芯片。\n请在“帮助与设置 › 图形驱动”中选择其他驱动，或手机自带驱动。\n\n游戏已关闭：游戏绘制时驱动重置了芯片，此后发给它的任何内容都无法完成。这不是手机自带驱动，换一个驱动，表现可能不同。</string>
+    <string name="device_lost_message_own">游戏已关闭，因为图形驱动丢失了图形芯片：游戏绘制时驱动重置了芯片，此后发给它的任何内容都无法完成。\n\n当时使用的是手机自带驱动。</string>
+    <string name="driver_status_lost">在这部手机的游戏中丢失了图形芯片</string>
+    <string name="driver_status_lost_times">在这部手机的游戏中丢失了图形芯片（×%1$d）</string>
 </resources>

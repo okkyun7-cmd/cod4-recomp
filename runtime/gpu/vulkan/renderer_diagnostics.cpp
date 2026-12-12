@@ -544,21 +544,23 @@ namespace vk::renderer::detail
             const DrawRecord& d = f.draws[i];
             std::fprintf(out,
                          "%zu vs=%016llx ps=%016llx tgt=%u/%u/%u/%u prim=%u n=%u va=%08x ia=%08x"
-                         " dc=%08x bl=%08x cm=%08x mc=%08x cc=%08x"
+                         " dc=%08x bl=%08x cm=%08x mc=%08x cc=%08x ci=%08x ar=%08x em=%u"
                          " vc=%016llx pc=%016llx fc=%016llx vd=%016llx ix=%016llx",
                          i, (unsigned long long)d.vertexShader, (unsigned long long)d.pixelShader,
                          d.colourTile, d.pitch, d.samples, d.depthTile, d.primitive, d.count,
                          d.vertexAddress, d.indexAddress,
                          d.depthControl, d.blend, d.colourMask, d.modeCntl, d.colourControl,
+                         d.colourInfo, d.alphaRef, d.edramMode,
                          (unsigned long long)d.vertexConstants, (unsigned long long)d.pixelConstants,
                          (unsigned long long)d.fetchConstants, (unsigned long long)d.vertexData,
                          (unsigned long long)d.indices);
             for (uint32_t t = 0; t < d.textureCount; t++)
             {
                 const DrawTexture& x = f.textures[d.textureFirst + t];
-                std::fprintf(out, " t%u=%c:%08x:%u:%ux%u:%llx:v%u", x.slot,
+                std::fprintf(out, " t%u=%c:%08x:%u:%ux%u:%llx:v%u:w%08x,%08x,%08x,%08x,%08x,%08x", x.slot,
                              x.resolved ? 'R' : 'T', x.address, x.format, x.width, x.height,
-                             (unsigned long long)x.id, x.version);
+                             (unsigned long long)x.id, x.version,
+                             x.words[0], x.words[1], x.words[2], x.words[3], x.words[4], x.words[5]);
             }
             if (d.skipped) std::fprintf(out, " SKIPPED=\"%s\"", d.skipped);
             std::fprintf(out, "\n");
@@ -736,6 +738,34 @@ namespace vk::renderer::detail
         BeginFrame();
     }
 
+    // MW2_FRAME_HASHES=<file>: a line for every finished frame, its number,
+    // what its pixels sign as and whether it drew the world. Two runs over
+    // the same recorded stream (gpu/stream.h) are compared by it: frames
+    // that sign the same are the same to the bit.
+    std::FILE* FrameHashFile()
+    {
+        static std::FILE* const file = [] {
+            const char* path = diag::Text("MW2_FRAME_HASHES");
+            return path ? std::fopen(path, "w") : nullptr;
+        }();
+        return file;
+    }
+
+    uint64_t SignFrame(const uint8_t* bytes, size_t size)
+    {
+        uint64_t hash = 0x9E3779B97F4A7C15ull ^ size;
+        size_t at = 0;
+        for (; at + 8 <= size; at += 8)
+        {
+            uint64_t word;
+            std::memcpy(&word, bytes + at, 8);
+            hash = (hash ^ word) * 0x9E3779B97F4A7C15ull;
+            hash ^= hash >> 29;
+        }
+        for (; at < size; at++) hash = (hash ^ bytes[at]) * 0x100000001B3ull;
+        return hash;
+    }
+
     FrameReadBacks PlanReadBacks()
     {
         FrameReadBacks plan;
@@ -743,6 +773,7 @@ namespace vk::renderer::detail
         plan.dump = FrameDumpDirectory() && ((g.frames + 1) % FrameDumpEvery()) == 0 &&
                     FrameDumpDue();
         plan.keep = FlashFramesKept() > 0;
+        plan.hash = FrameHashFile() != nullptr;
         return plan;
     }
 
@@ -769,6 +800,12 @@ namespace vk::renderer::detail
         if (plan.Any() && g.readBackMapped)
             frame.assign(g.readBackMapped,
                          g.readBackMapped + size_t(g.presentWidth) * g.presentHeight * 4);
+        if (plan.hash && !frame.empty())
+        {
+            std::fprintf(FrameHashFile(), "%llu %016llx %d\n", (unsigned long long)g.frames,
+                         (unsigned long long)SignFrame(frame.data(), frame.size()), worldDrawn ? 1 : 0);
+            std::fflush(FrameHashFile());
+        }
 
         static const bool onlyWorld = diag::Flag("MW2_DUMP_WORLD_FRAMES");
         static const bool targetsToo = diag::Flag("MW2_DUMP_TARGETS");
@@ -823,6 +860,9 @@ namespace vk::renderer::detail
         d.colourMask = r[gpu::RB_COLOR_MASK];
         d.modeCntl = r[gpu::PA_SU_SC_MODE_CNTL];
         d.colourControl = r[gpu::RB_COLORCONTROL];
+        d.colourInfo = r[gpu::RB_COLOR_INFO];
+        d.alphaRef = r[gpu::RB_ALPHA_REF];
+        d.edramMode = r[gpu::RB_MODECONTROL] & 7;
         d.fetchConstants = Mix(0, &r.values[gpu::kConstantBaseFetch], 32 * 6 * 4);
         d.textureFirst = uint32_t(g_drawLog.open.textures.size());
         return &d;
@@ -831,9 +871,11 @@ namespace vk::renderer::detail
     void NoteDrawTexture(uint32_t slot, const gpu::TextureFetch& fetch, uint64_t id, bool resolved)
     {
         if (!g.drawRecord) return;
-        g_drawLog.open.textures.push_back({ slot, fetch.BaseAddress(), fetch.Format(),
-                                            fetch.Width(), fetch.Height(), id,
-                                            resolved ? 0u : vk::textures::Version(id), resolved });
+        DrawTexture texture{ slot, fetch.BaseAddress(), fetch.Format(),
+                             fetch.Width(), fetch.Height(), id,
+                             resolved ? 0u : vk::textures::Version(id), resolved };
+        std::memcpy(texture.words, fetch.d, sizeof texture.words);
+        g_drawLog.open.textures.push_back(texture);
         g.drawRecord->textureCount++;
     }
 
@@ -1043,12 +1085,29 @@ void vk::renderer::Report()
              " %llu on their own", (unsigned long long)made.draws.load(),
              (unsigned long long)made.inRuns.load(), (unsigned long long)made.runs.load(),
              (unsigned long long)made.alone.load());
+    if (const GatheredCounts& made = Gathered(); made.bare || made.testsAgain)
+        LOGI("renderer: %llu hardware draws were begun by a draw that set nothing (a run cut in two: a chunk of the"
+             " index stream ended, another call came between, a draw was skipped); %llu hardware draws that sent no"
+             " depth or stencil tests of their own were sent the last ones again (MW2_STATE_AT_DRAWS=%u)",
+             (unsigned long long)made.bare.load(), (unsigned long long)made.testsAgain.load(), dispatch.stateAtDraws);
+    if (g.cutoutsOwed)
+        LOGI("renderer: %llu hardware draws of a cutout that writes its depth sent no tests of their own, in %llu of"
+             " %llu frames: what a Mali's driver at r38 to r44 draws whole unless they are sent again"
+             " (MW2_STATE_AT_DRAWS=%u)", (unsigned long long)g.cutoutsOwed, (unsigned long long)g.cutoutsOwedFrames,
+             (unsigned long long)g.frames, dispatch.stateAtDraws);
+    if (IndexChunk() != kIndexChunk)
+        LOGI("renderer: the index stream's chunks were %u KB (MW2_DEBUG_INDEX_CHUNK)", IndexChunk() >> 10);
+    if (CutRuns())
+        LOGI("renderer: every %uth draw that would have gone into the hardware draw before it began one of its own"
+             " (MW2_DEBUG_CUT_RUNS)", CutRuns());
     if (g.guestQueriesUnanswered)
         LOGI("renderer: %llu occlusion queries left without a count by the driver, counted as nothing",
              (unsigned long long)g.guestQueriesUnanswered);
     if (g.textureSlotsKept || g.textureSlotsLookedUp)
-        LOGI("renderer: texture slots bound: %llu kept from the draw before, %llu looked up",
-             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsLookedUp);
+        LOGI("renderer: texture slots bound: %llu kept from the draw before, %llu bound again without a lookup,"
+             " %llu looked up",
+             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsBoundAgain,
+             (unsigned long long)g.textureSlotsLookedUp);
     if (g.drawNanoseconds || g.submitNanoseconds)
         LOGI("renderer: %llu ms in Draw (%llu ms of it binding textures), %llu ms in Resolve,"
              " %llu ms in Submit, %llu ms waiting for the queue",
@@ -1121,6 +1180,19 @@ void vk::renderer::Report()
         LOGI("renderer: %llu draws ran the shader MW2_TRACE_SHADER_VERTS named,"
              " %llu of them where the dump was asked for",
              (unsigned long long)g.vertsMatched, (unsigned long long)g.vertsTraced);
+    // Always said, so that a run with none of them says so too.
+    LOGI("renderer: clears: %llu wide halves of a clearing pair were drawn where the half before them went,"
+         " %llu of them elsewhere than the lowest sample count's surface of the row; a depth-only rectangle"
+         " cleared a colour image over its tiles whole %llu times (%llu of them where the rule before this"
+         " one left it) and in part %llu times",
+         (unsigned long long)g.clearsPaired, (unsigned long long)g.clearsPairedElsewhere,
+         (unsigned long long)g.coloursClearedWhole, (unsigned long long)g.coloursClearedAnew,
+         (unsigned long long)g.coloursClearedInPart);
+    LOGI("renderer: %llu rectangle lists in window coordinates were drawn with the title's clipping off,"
+         " their depth clamped into the clip volume: %llu of them had a corner's depth outside 0..1;"
+         " %llu draws were of a pixel program with a vector kill or predicate push that names no register",
+         (unsigned long long)g.unclippedRectangles, (unsigned long long)g.unclippedOutside,
+         (unsigned long long)g.unwrittenActDraws);
     if (g.keptPeak)
         LOGI("renderer: vertex data kept from frame to frame took %u KB of a slot's %u KB at most; a slot let"
              " what it had not drawn from lately go %llu times, all of it %llu times", g.keptPeak >> 10,
@@ -1128,6 +1200,15 @@ void vk::renderer::Report()
     if (g.arenaSpills)
         LOGI("renderer: %llu draws found their frame slot's share of the arena full and were made in the"
              " next slot's, after a submission", (unsigned long long)g.arenaSpills);
+    if (g.windowsWrappedBase)
+        LOGI("renderer: %llu copies of a vertex window have a biased byte base that wrapped below their"
+             " frame slot's share: the vertex program adds the vertex's byte displacement before shifting"
+             " to dwords, so its vertices are read right on every driver",
+             (unsigned long long)g.windowsWrappedBase);
+    // Always said, so that a run with none says so too.
+    LOGI("renderer: %llu draws had vertex indices the chip clamps to its bounds or wraps through its 24"
+         " bits, so the offset is not the same sum for each of them: they are mapped per index",
+         (unsigned long long)g.drawsPastIndexBounds);
     std::vector<std::pair<uint64_t, const char*>> skipped;
     for (const auto& [why, count] : g.skipped) skipped.push_back({ count, why });
     std::sort(skipped.rbegin(), skipped.rend());

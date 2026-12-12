@@ -8,6 +8,8 @@
 #include "memory_watch.h"
 #include "internal.h"
 #include "gpu.h"
+#include "blank_hold.h"
+#include "stream.h"
 #include "texture_replace.h"
 #include "../crash.h"
 #include "../diagnostics.h"
@@ -15,6 +17,7 @@
 #include "../image_move.h"
 #include "../log.h"
 #include "../platform.h"
+#include "../away.h"
 #ifdef MW2_ANDROID
 #include "../android/android.h"
 #endif
@@ -112,6 +115,10 @@ namespace
     std::atomic<uint32_t> g_batchReadIndex{ 0 };
     std::atomic<uint32_t> g_batchWptr{ 0 };
     std::atomic<int64_t> g_batchStartTimeNs{ 0 };
+    // What the consumer had stood still for pipelines when the batch began
+    // (vk::renderer::StoodForPipelines): the batch's own share is what it has
+    // since, which the hang monitor takes off the batch's time.
+    std::atomic<uint64_t> g_batchStoodMicroseconds{ 0 }, g_batchStoodTimes{ 0 };
     // The title is in its own wait for an occlusion query's count (gpu::AwaitOcclusionQuery).
     std::atomic<bool> g_queryAwaited{ false };
 
@@ -128,6 +135,15 @@ namespace
         t_guestPcr = g.gpuPcr;
         LOGI("gpu: ring consumer started");
         g.consumerStarted = std::chrono::steady_clock::now();
+        if (gpu::stream::ReplayFile())
+        {
+            // A recorded stream in place of the ring, and the run ends with it.
+            gpu::stream::Replay();
+            g.consumerStopped = std::chrono::steady_clock::now();
+            LOGI("gpu: ring consumer stopped");
+            crash::RequestExit("the recorded command stream has been played");
+            return;
+        }
         // Laps in a row with nothing to read. The title hands the ring over
         // in small pieces, so the consumer runs dry hundreds of times a frame;
         // only a lull of a millisecond or so is worth waking the recorder for.
@@ -149,12 +165,20 @@ namespace
                 std::chrono::steady_clock::time_point began;
                 if constexpr (diag::kOn) began = std::chrono::steady_clock::now();
                 pacing::Note(pacing::kBatchBegin, available);
+                if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
                 g_batchAvailable.store(available, std::memory_order_relaxed);
                 g_batchReadIndex.store(g.ring.readIndex, std::memory_order_relaxed);
                 g_batchWptr.store(wptr, std::memory_order_relaxed);
                 const auto beganTime = std::chrono::steady_clock::now();
                 g_batchStartTimeNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
                     beganTime.time_since_epoch()).count(), std::memory_order_relaxed);
+                {
+                    uint64_t stood = 0, times = 0;
+                    vk::renderer::StoodForPipelines(stood, times);
+                    g_batchStoodMicroseconds.store(stood, std::memory_order_relaxed);
+                    g_batchStoodTimes.store(times, std::memory_order_relaxed);
+                }
+                gpu::stream::BeforeBatch(g.ring.base, g.ring.readIndex, g.ring.mask, available, idleLaps >= 10);
                 g_inBatch.store(true, std::memory_order_release);
                 {
                     stutters::Timed timed(stutters::kRingBatches);
@@ -162,7 +186,9 @@ namespace
                     ExecuteRing(g.ring.base, g.ring.readIndex, g.ring.mask, available);
                 }
                 g_inBatch.store(false, std::memory_order_release);
+                gpu::stream::AfterBatch();
                 pacing::Note(pacing::kBatchEnd);
+                if (pacing::On()) pacing::Note(pacing::kThreadTime, pacing::ThreadMicroseconds());
                 if constexpr (diag::kOn)
                 {
                     // A batch slow enough to notice is the consumer wedged, not busy.
@@ -187,13 +213,13 @@ namespace
             // would wait for good: the count's draws go out with the frame.
             if (g_queryAwaited.load(std::memory_order_relaxed)) vk::renderer::SubmitAwaitedQueries();
             if (++idleLaps == 10) vk::renderer::Idle();
-#ifdef MW2_ANDROID
-            // The app is not in front and the ring is read to its end: no
-            // lap until it is back, rather than ten thousand a second of
-            // nothing (android::WaitWhilePaused).
-            if (idleLaps > 10 && android::WaitWhilePaused()) idleLaps = 0;
-#endif
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            // The game is away and the ring is read to its end: no lap until
+            // it is back, rather than ten thousand a second of nothing
+            // (away::WaitWhilePaused). One that is kept for the others is not
+            // held, and its frames come ten a second: a lap every 2 ms is
+            // all it needs.
+            if (idleLaps > 10 && away::WaitWhilePaused()) idleLaps = 0;
+            std::this_thread::sleep_for(away::Dark() ? std::chrono::microseconds(2000) : std::chrono::microseconds(100));
         }
         g.consumerStopped = std::chrono::steady_clock::now();
         LOGI("gpu: ring consumer stopped");
@@ -216,14 +242,16 @@ namespace
             return display ? std::chrono::nanoseconds(display) : kPeriod;
         };
         auto next = std::chrono::steady_clock::now() + kPeriod;
+        BlankHold hold;
         while (g.running.load(std::memory_order_relaxed))
         {
-#ifdef MW2_ANDROID
-            // No blank while the app is not in front: the title's handler
+            // No blank while the game is away, once every swap the title made
+            // has had the blanks that flip it (blank_hold.h: a render thread
+            // waiting for its flip spins in guest code): the title's handler
             // is guest code, and the threads it wakes would wake for nothing.
-            // Back, the blanks go on from then (android::WaitWhilePaused).
-            if (android::WaitWhilePaused()) next = std::chrono::steady_clock::now() + period();
-#endif
+            // Back, the blanks go on from then (away::WaitWhilePaused).
+            if (hold.Flipped(g.frames.load(std::memory_order_relaxed)) && away::WaitWhilePaused())
+                next = std::chrono::steady_clock::now() + period();
             // The console's clock interrupt moves the time stamp bundle on every
             // millisecond (Xenia's timer does the same), and the title's
             // millisecond clock is its tick count. Moved on only at a blank,
@@ -245,9 +273,20 @@ namespace
             next = (now - next > blank * 4) ? now + blank : next + blank;
 
             g.vblanks++;
+            // What this blank can flip: the swaps made before it, with their
+            // packets executed (the consumer out of its batch, and nothing
+            // written to the ring since it began it).
+            const uint64_t swaps = g.frames.load(std::memory_order_relaxed);
+            const bool ringRead = !g_inBatch.load(std::memory_order_acquire) &&
+                                  (*GuestPtr<be32>(kCpRbWptr) & g.ring.mask) ==
+                                      g_batchWptr.load(std::memory_order_relaxed);
             *GuestPtr<be32>(kDisplayStatus) = kDisplayStatusVBlank;
+            pacing::Note(pacing::kBlankBegin);
             std::lock_guard<std::mutex> turn(g.guestCall);
+            pacing::Note(pacing::kBlankLocked);
             RaiseInterrupt(kVBlankSource);
+            pacing::Note(pacing::kBlankEnd);
+            hold.Raised(swaps, ringRead);
         }
     }
 
@@ -271,10 +310,8 @@ namespace
             const Clock::time_point now = Clock::now();
             const uint64_t shown = vk::PresentedFrames();
             bool watching = vk::Running();
-#ifdef MW2_ANDROID
             // Out of sight nothing is presented, and that is no stall.
-            watching = watching && !android::Paused();
-#endif
+            watching = watching && !away::Paused();
             if (!watching || shown != lastShown)
             {
                 lastShown = shown;
@@ -327,6 +364,7 @@ bool gpu::detail::Running() { return g.running.load(std::memory_order_relaxed); 
 // reports each one in turn.
 void gpu::detail::RaiseCommandProcessorInterrupt(uint32_t cpuMask)
 {
+    pacing::Note(pacing::kCpIrqBegin);
     std::lock_guard<std::mutex> turn(g.guestCall);
     constexpr uint32_t kProcessorOffset = 268;   // KPCR.CurrentProcessorNumber
     uint8_t* processor = GuestPtr<uint8_t>(t_guestPcr + kProcessorOffset);
@@ -338,6 +376,7 @@ void gpu::detail::RaiseCommandProcessorInterrupt(uint32_t cpuMask)
             RaiseInterrupt(kCommandProcessorSource);
         }
     *processor = saved;
+    pacing::Note(pacing::kCpIrqEnd);
 }
 
 double gpu::detail::Seconds()
@@ -365,6 +404,13 @@ gpu::detail::BatchStatus gpu::detail::CurrentBatchStatus()
         const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         status.elapsedMs = (nowNs > startNs) ? uint64_t((nowNs - startNs) / 1000000) : 0;
+        uint64_t stood = 0, times = 0;
+        vk::renderer::StoodForPipelines(stood, times);
+        const uint64_t stoodThen = g_batchStoodMicroseconds.load(std::memory_order_relaxed);
+        const uint64_t timesThen = g_batchStoodTimes.load(std::memory_order_relaxed);
+        // No more than the batch has taken: the two are not read at one moment.
+        status.pipelineMs = stood > stoodThen ? std::min((stood - stoodThen) / 1000, status.elapsedMs) : 0;
+        status.pipelines = times > timesThen ? times - timesThen : 0;
     }
     return status;
 }
@@ -390,7 +436,8 @@ void gpu::Initialise()
     g.gpuPcr = kernel::CreateThreadBlock(0xF000);
     g.vblankPcr = kernel::CreateThreadBlock(0xF001);
     g.worker = std::thread(Worker);
-    g.vblank = std::thread(VBlankWorker);
+    // No blank for a recorded stream: there is no title to take it.
+    if (!gpu::stream::ReplayFile()) g.vblank = std::thread(VBlankWorker);
 }
 
 void gpu::Shutdown()

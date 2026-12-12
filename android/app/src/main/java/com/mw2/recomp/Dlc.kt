@@ -103,12 +103,46 @@ object Dlc {
             PackageCheck.Problem.INCOMPLETE -> context.getString(R.string.dlc_check_incomplete, name)
             PackageCheck.Problem.OTHER_GAME -> context.getString(R.string.dlc_check_other_game, name, "%08X".format(found.titleId))
             PackageCheck.Problem.OTHER_KIND -> context.getString(R.string.dlc_check_other_kind, name)
+            // A title update of another number than the one this game needs, or for a game that needs none (UpdateNeeds).
+            PackageCheck.Problem.WRONG_UPDATE, PackageCheck.Problem.UNNEEDED_UPDATE ->
+                UpdateNeeds.message(Title.titleId, name, found.version)?.let { UpdateNeeds.text(context, it) }
+                    ?: context.getString(R.string.dlc_check_other_kind, name)
             PackageCheck.Problem.NOT_A_PACKAGE, null -> context.getString(R.string.dlc_check_not_a_package, name)
         }
     }
 
     private fun candidates(context: Context): List<File> =
         folder(context).listFiles().orEmpty().filter { it.isFile && it.name !in installDisc && !it.name.endsWith(".part") }
+
+    private val unreadableCache = HashMap<String, StfsPackage.Unreadable?>()
+
+    /**
+     * What the runtime would refuse of a package whose header is whole
+     * (StfsPackage.unreadable), looked for once for each file as it is: the
+     * walk reads the hash tables of a pack of two gigabytes.
+     */
+    private fun unreadable(file: File): StfsPackage.Unreadable? = synchronized(unreadableCache) {
+        val key = "${file.path}:${file.length()}:${file.lastModified()}"
+        if (unreadableCache.containsKey(key)) unreadableCache[key] else StfsPackage.unreadable(file).also { unreadableCache[key] = it }
+    }
+
+    /** Why a package that [Add DLC] lists cannot be used, in English as the log is. */
+    private fun reason(found: StfsPackage.Unreadable): String =
+        if (found.file.isEmpty()) "its file table cannot be read" else "${found.file} ends past the end of the package"
+
+    /**
+     * A package that is listed, and whose header and blocks are whole, that
+     * the game still cannot use: the runtime opens it as it opens each one
+     * at every start and passes it over. The game's own notice for a pack it
+     * was not given is that required content was added to its downloads, so
+     * this says which pack and why.
+     */
+    private fun unusable(context: Context, name: String, found: StfsPackage.Unreadable): String =
+        context.getString(
+            R.string.dlc_unusable, name,
+            if (found.file.isEmpty()) context.getString(R.string.dlc_unusable_table)
+            else context.getString(R.string.dlc_unusable_file, found.file),
+        )
 
     /**
      * What in the dlc folder the game is not given, each with its sentence:
@@ -125,6 +159,11 @@ object Dlc {
                 said.add(sentence(context, file.name, found))
                 continue
             }
+            val passedOver = unreadable(file)
+            if (passedOver != null) {
+                said.add(unusable(context, found.name.ifEmpty { file.name }, passedOver))
+                continue
+            }
             if (found.update) continue
             val marker = StfsPackage.rootFiles(file).firstOrNull { it.endsWith(".id", ignoreCase = true) }?.lowercase() ?: continue
             val other = packs[marker]
@@ -133,6 +172,16 @@ object Dlc {
         }
         return said
     }
+
+    /**
+     * What is said of the title updates in the dlc folder that are another
+     * number than the one this game needs (UpdateNeeds): the number each is
+     * and the one needed, by the package's own header. Empty when there are none.
+     */
+    fun wrongUpdates(context: Context): List<String> =
+        candidates(context).sortedBy { it.name }.mapNotNull { file ->
+            check(file).takeIf { it.problem == PackageCheck.Problem.WRONG_UPDATE }?.let { sentence(context, file.name, it) }
+        }
 
     /** The player's packages in the dlc folder, the title update first. */
     fun installed(context: Context): List<Package> =
@@ -157,7 +206,9 @@ object Dlc {
      */
     fun missingCompatibilityPacks(packages: List<Package>): List<Int> {
         if (!takesUpdate) return emptyList()
-        val markers = packages.filterNot { it.header.update }.flatMapTo(HashSet<String>()) { StfsPackage.rootFiles(it.file) }
+        // Those the runtime can open: a pack it passes over is not one the game is given.
+        val markers = packages.filterNot { it.header.update || unreadable(it.file) != null }
+            .flatMapTo(HashSet<String>()) { StfsPackage.rootFiles(it.file) }
         return (1..COMPATIBILITY_PACKS).filter { "dlccompat$it.id" !in markers }
     }
 
@@ -170,12 +221,15 @@ object Dlc {
         val packages = installed(context)
         if (packages.isEmpty()) return "none"
         val count = "${packages.count { !it.header.update }} packages"
+        // The packages the runtime passes over, whatever the game: the log says which and why.
+        val passed = packages.mapNotNull { item -> unreadable(item.file)?.let { "${item.header.name.ifEmpty { item.file.name }} (${reason(it)})" } }
+            .let { if (it.isEmpty()) "" else "; unusable: " + it.joinToString(", ") }
         // Only Advanced Warfare's packs are for an updated game.
-        if (!takesUpdate) return count
+        if (!takesUpdate) return count + passed
         val missing = missingCompatibilityPacks(packages)
         return "$count and " +
             (if (packages.any { it.header.update }) "the title update" else "no title update") +
-            if (missing.isEmpty()) "" else "; not here: " + missing.joinToString(", ") { "Compatibility Pack $it" }
+            (if (missing.isEmpty()) "" else "; not here: " + missing.joinToString(", ") { "Compatibility Pack $it" }) + passed
     }
 
     /** One document the player chose: where it is, its name and its size. */
@@ -402,6 +456,13 @@ object Dlc {
  * Pack are in the dlc folder and its game code is on the device; otherwise
  * the disc's.
  *
+ * A game whose update makes both of its executables another has two
+ * libraries ([LIBRARY_SP] and [LIBRARY]), both built from the disc and the
+ * update's package, and both started in place of the disc's while the
+ * package is in the dlc folder and both are here: one game, one version of
+ * it, as the profile the two executables share is. Without the package the
+ * game is the disc's, which stays a way to play it.
+ *
  * Black Ops III is nothing else ([required]): the disc alone has neither a
  * multiplayer map nor the zombies' (docs/BO3-BRINGUP.md), so both of its
  * titles are the update's, built from the disc and the update's package, and
@@ -410,6 +471,12 @@ object Dlc {
 object TitleUpdate {
     /** The library's name, "" in an app whose game has no such build. */
     const val LIBRARY: String = BuildConfig.LIBRARY_MP_UPDATE
+
+    /** The campaign's library as the update makes it: "" where the update does not change that executable. */
+    const val LIBRARY_SP: String = BuildConfig.LIBRARY_SP_UPDATE
+
+    /** Every library of the update this app has, to be built or found before the update is used. */
+    val libraries: List<String> = listOf(LIBRARY_SP, LIBRARY).filter { it.isNotEmpty() }
 
     /**
      * Exo Zombies is the updated multiplayer in another mode, which the

@@ -129,8 +129,13 @@
     <string name="dlc_check_incomplete">%1$s is incomplete: copy it again from your console.</string>
     <string name="dlc_check_other_game">%1$s is for another game (%2$s), not this one.</string>
     <string name="dlc_check_other_kind">%1$s is not a map pack or title update of this game.</string>
+    <string name="dlc_check_wrong_update">%1$s is title update %2$d, but this app needs title update %3$d (the file named %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s is a title update. This game needs none: it plays the disc as it is, so leave the update out.</string>
     <string name="dlc_check_not_a_package">%1$s is not a package from a console\'s hard disk.</string>
     <string name="dlc_check_twice">%1$s is here twice; the newer copy is used.</string>
+    <string name="dlc_unusable">%1$s is listed but could not be used: %2$s. Copy it again from your console.</string>
+    <string name="dlc_unusable_table">its file table cannot be read</string>
+    <string name="dlc_unusable_file">%1$s ends past the end of the package</string>
     <string name="aw_install_disc_needed">The game disc is set up. Now choose the image of the second disc, the install disc: the game needs its files too.</string>
     <string name="aw_game_disc_needed">The install disc is set up. Now choose the image of the game disc.</string>
     <string name="install_failed">The install did not finish:\n%1$s</string>
@@ -203,9 +208,12 @@
     <string name="advanced_graphics_hint">Each setting of a preset by itself: resolution, frame-rate limit, sun shadows, render multiplier, dynamic resolution and the graphics driver. Changing one makes the preset Custom.</string>
     <string name="section_advanced">Advanced graphics</string>
     <string name="advanced_intro">Resolution, frame-rate limit and sun shadows can also be changed in the game\'s own menu while you play, and take effect at once. Render multiplier, dynamic resolution and graphics driver take effect the next time the game starts.</string>
+    <string name="advanced_intro_mali">Frame-rate limit and sun shadows can also be changed in the game\'s own menu while you play, and take effect at once. Resolution scale (it sizes the 3D scene on this chip), render multiplier, dynamic resolution and graphics driver take effect the next time the game starts.</string>
     <string name="advanced_back">Back to Graphics</string>
     <string name="resolution">Resolution scale: %1$d%%</string>
     <string name="resolution_hint">The share of the screen\'s pixels the picture is made at; the screen enlarges it. 60 to 75% is close to the console\'s own picture.</string>
+    <string name="resolution_mali">Resolution scale (3D scene): %1$d%%</string>
+    <string name="resolution_hint_mali">On this graphics chip (a Mali) this sizes the 3D scene and not the whole picture: the most of its width the scene is drawn at. Until you move the slider the scene is drawn as before: whole, smaller only while the graphics chip is late. Lower values start it smaller, down to 35%. The menus and the HUD stay sharp. Needs the game restarted.</string>
     <string name="render_scale">Render multiplier: %1$dx</string>
     <string name="render_scale_hint">Draws everything two or three times wider and taller than the console did, for sharper edges, at two to four times the graphics chip\'s work. Needs the game restarted.</string>
     <string name="scene">Dynamic resolution: %1$s</string>
@@ -223,6 +231,8 @@
     <string name="reset_graphics_hint">Puts everything on this page back as a newly installed app has it, and the preset to Automatic.</string>
     <string name="reset_graphics_done">These settings are automatic again.</string>
     <string name="msaa">Smooth edges (multisampling)</string>
+    <string name="uclamp">Scheduler frequency clamp (uClamp)</string>
+    <string name="uclamp_hint">Keeps the game thread\'s CPU frequency up instead of letting the scheduler drop it when it expects idle. Helps hold a steady 30 or 60 fps. Off by default; on devices with a kernel that lacks it, the runtime ignores this and the game runs normally.</string>
     <string name="detail">Detail at distance: %1$s</string>
     <string-array name="detail_biases">
         <item>As on the console</item>
@@ -250,6 +260,10 @@
     <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Auto has them where half a minute of play held its frame rate with room to spare; On keeps them at a lower frame rate; Off never draws them.</string>
     <string name="small_gpu">Small graphics chip mode: %1$s</string>
     <string name="small_gpu_hint">For phones and handhelds with a small graphics chip. The game draws a smaller picture, its menus and HUD included, and the screen enlarges it: softer, and faster. Auto turns it on for a Mali chip with one or two cores. It takes effect the next time the game starts.</string>
+    <string name="picture_shape">Picture shape: %1$s</string>
+    <string name="picture_shape_16_9" translatable="false">16:9</string>
+    <string name="picture_shape_4_3" translatable="false">4:3</string>
+    <string name="picture_shape_hint">16:9 is the console\'s picture. 4:3 is the game\'s own 4:3 mode: its menus, HUD and field of view are laid out for a 4:3 screen, and the picture is shown between black bars at the sides (stretched to the edges where Fill screen is on). It takes effect the next time the game starts.</string>
     <string name="depth_of_field">Depth of field: %1$s</string>
     <string name="depth_of_field_hint">The game\'s blur of what is out of focus, such as what is near you when you aim down a sight. Off takes it away: a millisecond or two of the graphics chip\'s time a frame where a scene uses it, and a sharper picture.</string>
     <string name="menu_depth_of_field">Depth of field</string>
@@ -312,6 +326,8 @@
     </string-array>
     <string name="gyro_hint">Turning the phone turns the view, on top of what your finger or a controller\'s stick does: sideways as a compass needle turns, up and down by tipping the top edge. While aiming, only for as long as Aim is held.</string>
     <string name="gyro_sensitivity">Gyroscope sensitivity: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Gyroscope: invert looking left and right</string>
+    <string name="invert_gyro_hint">Turns only the gyroscope\'s left and right round, on top of the two switches above (which turn a finger and the gyroscope together). For a console whose gyroscope turns the view the wrong way sideways: turn the console to the right and the view goes left while up and down are right, as on the Retroid Pocket Flip 2. Off by default.</string>
     <string name="gyro_missing">This device has no gyroscope the app can read.</string>
     <string name="edit_controls_where">The on-screen pad is edited in the game: pause and choose “Edit controls”.</string>
     <string name="forget_install">Forget the installed files</string>
@@ -450,6 +466,11 @@
     <string name="menu">Menu</string>
     <string name="resume">Carry on</string>
     <string name="edit_controls">Edit controls</string>
+    <string name="menu_button">Menu button</string>
+    <string name="menu_button_shown">Shown</string>
+    <string name="menu_button_hidden">Hidden</string>
+    <string name="menu_button_hint">Off hides the Menu button at the top right of the game. To open the menu then, press ◀◀ and ▶ together on the screen, Select and Start together on a controller, or use Back.</string>
+    <string name="menu_hidden_notice">Menu hidden. To open it, press ◀◀ and ▶ together (Select + Start on a controller) or use Back.</string>
     <string name="edit_controls_short">Edit</string>
     <!-- the menu over the game (GameMenu.kt): a label, and its value beside it -->
     <string name="menu_graphics">Graphics</string>
@@ -457,6 +478,7 @@
     <string name="menu_bots">Bots in my matches</string>
     <string name="menu_bots_none">None</string>
     <string name="menu_resolution">Resolution scale</string>
+    <string name="menu_resolution_mali">Resolution scale (3D scene)</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">Sharpening</string>
     <string name="menu_fps_limit">Frame-rate limit</string>
@@ -510,6 +532,9 @@
     <string name="picture_wrong_title">Is the picture wrong?</string>
     <string name="picture_noise">The game is running, but for 20 seconds its picture has looked like noise.</string>
     <string name="picture_flat">The game is running, but for a minute the screen has been a single colour.</string>
+    <string name="title_stopped_title">The game has stopped</string>
+    <string name="title_stopped_message">The game stopped while it was starting: for a minute the screen has been a single colour, and the game itself has not moved on for %1$d seconds. This is not the graphics driver, and another driver will not help.\n\nStart the game again. If it stops again, send the log.\n\nShare log sends what a bug report needs.</string>
+    <string name="title_stopped_restart">Start again</string>
     <string name="picture_fine">The picture is fine</string>
     <string name="driver_share_label">Import as graphics driver</string>
     <string name="import_driver_link">Import from a link</string>
@@ -526,6 +551,7 @@
     <string name="driver_testing">Testing %1$s\u2026</string>
     <string name="driver_test_passed">%1$s passed the test on this phone and is in use.</string>
     <string name="driver_test_failed">This driver failed the test on this phone and was not selected:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">The test of this driver did not finish on this phone, which says nothing about the driver, and it was not selected:\n\n%1$s\n\nTest it again, or use it anyway.</string>
     <string name="driver_use_anyway">Use anyway</string>
     <string name="driver_status_good">Ran the game on this phone</string>
     <string name="driver_status_ok">Passed the test on this phone</string>
@@ -534,6 +560,14 @@
     <string name="driver_choice_failed">The graphics driver you chose, %1$s, failed the app\'s test on this phone: %2$s\n\nSettings \u203a Graphics driver lists the others.</string>
     <string name="driver_auto_switched">%1$s could not show the game on this phone (%2$s). The app now uses %3$s.</string>
     <string name="driver_auto_none">No graphics driver passed the app\'s test on this phone (%1$s). The game may show nothing; the Log screen has what a bug report needs.</string>
+    <string name="driver_gate_title">This phone\'s graphics driver can\'t run the game yet</string>
+    <string name="driver_gate_message">The app drew a small test picture with this phone\'s graphics driver and it came out wrong (%1$s).\n\nThe game would most likely show a black screen, or only part of its picture. It is the driver of the phone\'s graphics chip, not something you did (%2$s).\n\nTap Share log and send it to us, so that the game can be made to work on this chip. You can still try the game as it is.</string>
+    <string name="driver_gate_try">Try anyway</string>
+    <string name="driver_checking">Checking this phone\'s graphics driver\u2026</string>
+    <!-- the first screen's check of the phone's own graphics driver (GraphicsPreflight) -->
+    <string name="graphics_check_title">This phone can\'t run the game</string>
+    <string name="graphics_check_message">No setting and no other graphics driver can add what the game\'s renderer needs here. The games need a Snapdragon 865 or better, or a Mali-G57 or newer.\n\nGraphics chip: %1$s\nDriver: %2$s\nMissing: %3$s\n\nIf you think this is wrong, tap Continue anyway.</string>
+    <string name="graphics_check_continue">Continue anyway</string>
     <string name="driver_download_title">A better graphics driver</string>
     <string name="driver_download_ask">%1$s (%2$s MB) is the best driver known for this phone\'s chip. Download it now? The phone is on mobile data.</string>
     <string name="driver_download_later">Not now</string>
@@ -566,6 +600,14 @@
          first thing the system reclaims (GameService.kt) -->
     <string name="run_channel">A game is running</string>
     <string name="run_working">Running. Leaving the app does not end the game.</string>
+    <!-- while nobody sees the game (the screen is off or another app is in front): held, or kept going for the
+         other players of a match for a few minutes with nothing drawn, then the match is ended
+         (runtime/away_policy.h, AwayNotice.kt). Drafted in the 12 other languages, not reviewed by a native speaker. -->
+    <string name="run_held">Paused while you are away. Open the game to carry on.</string>
+    <string name="run_kept_host">Your match goes on for the other players while you are away. It ends in %1$d min.</string>
+    <string name="run_kept_guest">You are still in the match while you are away. You leave it in %1$d min.</string>
+    <string name="run_ended">The match was ended: it can only be kept for so long while you are away. Open the game to carry on.</string>
+    <string name="run_end_match">End match</string>
 
     <!-- editing the pad -->
     <string name="edit_pick_one">Touch a control to pick it up. Drag to move it, pinch to resize.</string>
@@ -612,7 +654,9 @@
     <string name="build_name_campaign">campaign</string>
     <string name="build_name_multiplayer">multiplayer</string>
     <string name="build_name_update">multiplayer with your title update</string>
+    <string name="build_name_update_campaign">campaign with your title update</string>
     <string name="build_update_missing">The title update is no longer in the DLC folder: add it again in Add DLC.</string>
+    <string name="build_update_hint">This app needs title update %1$d (the file named %2$s). If that is the one you added, copy it from the console again: a file that was damaged or cut short fails the same way.</string>
     <string name="build_step_prepare">Unpacking the toolchain: %1$d of %2$d files</string>
     <string name="build_step_toolchain">Downloading the toolchain package: %1$d of %2$d MB</string>
     <string name="build_step_recompile">Recompiling the %1$s</string>
@@ -707,6 +751,8 @@
     <string name="setup_disc_incomplete">This is %1$s, but part of the disc is missing from it (the multiplayer). Pick the complete .iso file of your disc.</string>
     <string name="setup_disc_version">This is %1$s, but its executable is version %2$s and this app supports version %3$s (another region, edition or pressing of the disc). Pick an image of the supported disc.</string>
     <string name="setup_disc_version_found">This is %1$s, but its executable is version %2$s, which this app does not support (another region, edition or pressing of the disc).</string>
+    <string name="setup_disc_version_newer">This is %1$s, but its executable is version %2$s, a later build than version %3$s, which this app supports. That is a later pressing or reissue of the disc, or an image that already has a title update merged in. The app takes only the %4$s release it was made from, as pressed. Pick an image of that disc.</string>
+    <string name="setup_disc_version_older">This is %1$s, but its executable is version %2$s, an earlier build than version %3$s, which this app supports (an early pressing). The app takes only the %4$s release it was made from. Pick an image of that disc.</string>
     <string name="setup_disc_altered">This is %1$s, but %2$s on it is not the one the disc has: the file was changed or damaged when the image was made. Make the .iso file again from your disc.</string>
     <string name="setup_disc_permission">Android no longer lets this app read %1$s: the permission to read it was taken back. Pick the .iso file again.</string>
     <string name="setup_disc_unreadable">%1$s could not be read to the end (%2$s). The file may be damaged, or the card or drive it is on failed. Pick it again, or copy it to the phone\'s own storage first.</string>
@@ -731,6 +777,10 @@
     <string name="disc_check_hashing">Comparing your .iso file with the supported disc: %1$d%%</string>
     <string name="disc_check_same">Your .iso file is identical to the supported disc (SHA-256 checked).</string>
     <string name="disc_check_differs">Your .iso file is the size of the supported disc, but its contents differ (SHA-256): it may be damaged, or an image of another pressing. If the game stops with a disc read error, make the .iso file again from your own disc.</string>
+    <!-- What a failed setup says first when the SHA-256 of the disc is not the supported disc's, or is not known yet (WrongDisc); %1$s names the supported release. -->
+    <string name="disc_release" translatable="false">USA/Europe</string>
+    <string name="wrong_disc_lead">This isn\'t the supported disc (%1$s). Use your copy of that release.</string>
+    <string name="wrong_disc_checking">The setup is still comparing your .iso file with the supported disc (%1$s), so it can\'t say yet whether that is the cause.</string>
     <!-- step 2 of Black Ops III alone (TitleUpdate.required): its title
          update and Compatibility Packs, off the player's own console. -->
     <string name="setup_update_heading">Add your title update</string>
@@ -743,9 +793,9 @@
     <!-- step 2: the build -->
     <string name="setup_build_heading">Build the game</string>
     <string name="setup_build_heading_update">Build the game again</string>
-    <string name="setup_build_sentence">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes. If Android asks about notifications, allow them: they show how far the build is.</string>
+    <string name="setup_build_sentence">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes on a recent phone, and 10 to 41 on a slower one such as the Skyth K56. If Android asks about notifications, allow them: they show how far the build is.</string>
     <!-- What Android asks the first time, in its order (seen on a Retroid Pocket Flip 2, Android 13): notifications, "isn't allowed to install unknown apps from this source" with Settings, and "Do you want to install this app?". -->
-    <string name="setup_build_sentence_tools">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes.\n\nThe first time, the app downloads its build tools (about 45 MB) and Android asks three things. Notifications: tap Allow. Installing unknown apps: tap Settings, turn on Allow from this source, then come back here. Install this app: tap Install.</string>
+    <string name="setup_build_sentence_tools">The app now builds %1$s from your disc, here on this device. The campaign and the multiplayer are both included. It usually takes 3 to 15 minutes on a recent phone, and 10 to 41 on a slower one such as the Skyth K56.\n\nThe first time, the app downloads its build tools (about 45 MB) and Android asks three things. Notifications: tap Allow. Installing unknown apps: tap Settings, turn on Allow from this source, then come back here. Install this app: tap Install.</string>
     <string name="setup_build_sentence_update">This update of the app needs %1$s built again from your disc. It takes a few minutes. Your saves and settings are kept.</string>
     <string name="setup_build_begin">BUILD THE GAME</string>
     <string name="setup_build_running">Building %1$s from your disc: the campaign and the multiplayer.</string>
@@ -767,6 +817,14 @@
     <string name="setup_build_download">The build tools could not be downloaded. Check your internet connection, then tap Retry.</string>
     <string name="setup_build_tools_refused">The build tools were not installed. Tap Retry. When Android asks, tap Settings and turn on Allow from this source if it wants that, come back here, then tap Install.</string>
     <string name="setup_retry">RETRY</string>
+    <!-- the build tools' install question that Android did not show, or nobody answered (ToolsHelp) -->
+    <string name="tools_stuck_title">The build tools are not installed</string>
+    <string name="tools_stuck_failed">Android did not install the build tools (%1$s). On some phones its install question never appears, or it can\'t be answered. Nothing is wrong with your disc or your files.</string>
+    <string name="tools_stuck_unanswered">Android\'s question about installing the build tools has waited a while for your answer. On some phones it never appears, or it can\'t be answered. Nothing is wrong with your disc or your files.</string>
+    <string name="tools_try_again">TRY AGAIN</string>
+    <string name="tools_open_install_settings">Open install settings</string>
+    <string name="tools_install_by_hand">Install by hand</string>
+    <string name="tools_by_hand_steps">1. Tap Install by hand: your browser downloads recomp-toolchain.apk.\n2. Open the downloaded file and tap Install, then come back here: the build carries on by itself.</string>
     <string name="setup_share_log">Share log</string>
     <string name="build_notice_title">Building the game</string>
     <string name="build_done_notice">The game is built. Tap to play.</string>
@@ -834,7 +892,8 @@
     <string name="hud_lan">Players heard on the local network: %1$d</string>
     <string name="console_title">Console command</string>
     <string name="console_run">Run</string>
-    <string name="console_hint">e.g. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">e.g. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">e.g. cg_fov 85…</string>
     <string name="console_fov_wide">Wide view (85°)</string>
     <string name="console_fov_default">Default view (65°)</string>
     <string name="console_show_fps">Show FPS</string>
@@ -860,4 +919,9 @@
     <string name="driver_rescue_broken">It is known to crash with this game on this phone\'s chip.</string>
     <string name="driver_rescue_use">Use recommended</string>
     <string name="driver_rescue_keep">Keep mine</string>
+    <string name="notice_preparing_graphics">Preparing graphics for this level (first visit only)…</string>
+    <string name="device_lost_message">The driver %1$s lost the graphics chip.\nPick another driver, or the phone\'s own: Help and settings › Graphics driver.\n\nThe game closed because the driver reset the chip while the game was drawing, and nothing sent to it after that could finish. This driver is not the phone\'s own; another one may behave differently.</string>
+    <string name="device_lost_message_own">The game closed because the graphics driver lost the graphics chip: the driver reset the chip while the game was drawing, and nothing sent to it after that could finish.\n\nThe driver in use was the phone\'s own driver.</string>
+    <string name="driver_status_lost">Lost the graphics chip in a game on this phone</string>
+    <string name="driver_status_lost_times">Lost the graphics chip in a game on this phone (×%1$d)</string>
 </resources>

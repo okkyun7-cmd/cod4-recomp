@@ -65,6 +65,10 @@ object DiscCheck {
         0x41560914L ->
             if (install) Disc(8_738_846_720L, XGD3, "3c7bdcbf5e4674e7dbe2e2914718e3bc4c208d26b078417ef9d4211020b2e4d3")
             else Disc(8_738_846_720L, XGD3, "3a43f7a113ab8f8582bc5e017f567f4707e119d1fa48a1d8ed86d31af50bcba2")
+        // Ghosts: its Game Disc (Disc 1) and its Install Disc (Disc 2), as Advanced Warfare's two.
+        0x415608FCL ->
+            if (install) Disc(8_738_846_720L, XGD3, "1ce5744bde0531aaf96f6f25e66c15939badaebf968f16606f93b1eff6d98eef")
+            else Disc(8_738_846_720L, XGD3, "edd69dc09862de9a373f3b79d6916aa21552b4301893da0479ebd9300af74d41")
         0x4156091DL -> Disc(8_738_846_720L, XGD3, "0b991148d5c7d8e3e933b32119c7244e995c8ed1d950217c334c0d8b8f2ba2e4")
         else -> null
     }
@@ -200,7 +204,30 @@ object DiscHash {
     /** An image was taken while the worker ran: it looks again once done. */
     @Volatile
     private var again = false
+    @Volatile
     private var worker: Thread? = null
+
+    /** The image the setup refused last, which is read too ("" for none). */
+    @Volatile
+    private var rejected = ""
+
+    /** Whether an image is being read, or about to be. */
+    val running: Boolean get() = worker != null
+
+    /**
+     * The line the setup's screen and Repair / rebuild put under their text for
+     * [images] (the ones the game is set up from): how far the comparison is, then
+     * what it found; null before it starts and for an image of another layout.
+     */
+    fun line(context: Context, images: List<String>): String? {
+        val verdicts = images.mapNotNull { found[it] }
+        return when {
+            percent >= 0 -> context.getString(R.string.disc_check_hashing, percent)
+            Verdict.DIFFERS in verdicts -> context.getString(R.string.disc_check_differs)
+            verdicts.isNotEmpty() && verdicts.size == images.size -> context.getString(R.string.disc_check_same)
+            else -> null
+        }
+    }
 
     /** The images kept with their verdicts: a line each of image, size and verdict. */
     fun parse(text: String): Map<String, Pair<Long, Verdict>> = text.lines().mapNotNull { line ->
@@ -217,10 +244,18 @@ object DiscHash {
     fun verdict(prefs: Prefs, image: String, size: Long): Verdict? =
         parse(prefs.discHashes)[image]?.takeIf { it.first == size }?.second
 
-    /** Reads every image the game is played from that has no verdict yet, one at a time; one taken meanwhile is read after. */
+    /**
+     * Reads every image the game is played from that has no verdict yet, one at
+     * a time; one taken meanwhile is read after. [rejected] is an image the
+     * setup refused (its executable is not the supported disc's own, or its
+     * version is not supported) that is read as well, so that the refusal can
+     * say whether the disc itself is the supported one (WrongDisc): a path or
+     * document to read, "" to read none; null leaves it as it was.
+     */
     @Synchronized
-    fun start(context: Context) {
+    fun start(context: Context, rejected: String? = null) {
         stop = false
+        if (rejected != null) this.rejected = rejected
         if (worker != null) {
             again = true
             return
@@ -231,7 +266,10 @@ object DiscHash {
                 val prefs = Prefs(app)
                 do {
                     again = false
-                    val images = listOf(prefs.discImage to DiscImage.Kind.GAME, prefs.installDiscImage to DiscImage.Kind.INSTALL)
+                    val images = listOf(prefs.discImage to DiscImage.Kind.GAME, prefs.installDiscImage to DiscImage.Kind.INSTALL) +
+                        this.rejected.takeIf { it.isNotEmpty() && it != prefs.discImage && it != prefs.installDiscImage }
+                            ?.let { image -> listOf(image to (if (DiscImage.kindOf(app, image) == DiscImage.Kind.INSTALL) DiscImage.Kind.INSTALL else DiscImage.Kind.GAME)) }
+                            .orEmpty()
                     for ((image, kind) in images) {
                         if (image.isEmpty() || stop) continue
                         hash(app, prefs, image, kind)
@@ -250,6 +288,10 @@ object DiscHash {
         stop = true
     }
 
+    /** Whether [image] is one this reads: a set-up game's, or the one the setup just refused. */
+    private fun wanted(prefs: Prefs, image: String): Boolean =
+        image == prefs.discImage || image == prefs.installDiscImage || image == rejected
+
     private fun hash(context: Context, prefs: Prefs, image: String, kind: DiscImage.Kind) {
         val disc = DiscCheck.disc(Title.titleId, install = kind == DiscImage.Kind.INSTALL) ?: return
         try {
@@ -260,10 +302,10 @@ object DiscHash {
                 percent = 0
                 // Stopped, or the image was replaced by another meanwhile.
                 val sha = DiscCheck.sha256(channel, { done, total -> percent = (done * 100 / total).toInt() }, {
-                    stop || (image != prefs.discImage && image != prefs.installDiscImage)
+                    stop || !wanted(prefs, image)
                 }) ?: return
                 val verdict = if (sha == disc.sha256) Verdict.SAME else Verdict.DIFFERS
-                prefs.discHashes = format(parse(prefs.discHashes).filterKeys { it == prefs.discImage || it == prefs.installDiscImage } + (image to (size to verdict)))
+                prefs.discHashes = format(parse(prefs.discHashes).filterKeys { wanted(prefs, it) } + (image to (size to verdict)))
                 found = found + (image to verdict)
                 GameBuild.logLine(context, "disc image ${DiscImage.label(context, image)}: SHA-256 $sha, ${if (verdict == Verdict.SAME) "the supported disc's" else "not the supported disc's (${disc.sha256})"}")
             }

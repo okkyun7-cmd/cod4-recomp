@@ -220,6 +220,29 @@
                     android:layout_height="wrap_content"
                     android:text="@string/msaa" />
 
+                <!-- uClamp: the scheduler's utilization clamp on the game thread,
+                     shown only on an Adreno 6xx gen1 (SettingsActivity). -->
+                <LinearLayout
+                    android:id="@+id/uclamp_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/uclamp"
+                        style="@style/SettingSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/uclamp" />
+
+                    <TextView
+                        style="@style/SettingHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/uclamp_hint" />
+                </LinearLayout>
+
                 <!-- Modern Warfare 2 only (SettingsActivity shows it). -->
                 <LinearLayout
                     android:id="@+id/detail_group"
@@ -295,6 +318,32 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/show_stats_hint" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/achievement_popups"
+                    style="@style/SettingSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/achievement_popups" />
+
+                <TextView
+                    style="@style/SettingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/achievement_popups_hint" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/achievement_sound"
+                    style="@style/SettingSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/achievement_sound" />
+
+                <TextView
+                    style="@style/SettingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/achievement_sound_hint" />
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/fill_screen"
@@ -412,6 +461,7 @@
                     android:text="@string/section_advanced" />
 
                 <TextView
+                    android:id="@+id/advanced_intro"
                     style="@style/SettingHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -430,6 +480,7 @@
                     android:layout_height="wrap_content" />
 
                 <TextView
+                    android:id="@+id/resolution_hint"
                     style="@style/SettingHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -490,6 +541,25 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/small_gpu_hint" />
+
+                <TextView
+                    android:id="@+id/picture_shape_label"
+                    style="@style/SettingLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <SeekBar
+                    android:id="@+id/picture_shape"
+                    style="@style/SettingSeek"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:id="@+id/picture_shape_hint"
+                    style="@style/SettingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/picture_shape_hint" />
 
                 <TextView
                     android:id="@+id/depth_of_field_label"
@@ -640,6 +710,19 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/touch_controls_hint" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/menu_button"
+                    style="@style/SettingSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/menu_button" />
+
+                <TextView
+                    style="@style/SettingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/menu_button_hint" />
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/gamepad"
@@ -836,6 +919,20 @@
                     style="@style/SettingSeek"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/invert_gyro_horizontal"
+                    style="@style/SettingSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/invert_gyro_horizontal" />
+
+                <TextView
+                    android:id="@+id/invert_gyro_hint"
+                    style="@style/SettingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/invert_gyro_hint" />
 
                 <TextView
                     style="@style/SettingHint"

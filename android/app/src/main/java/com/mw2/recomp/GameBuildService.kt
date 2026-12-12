@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.annotation.StringRes
 import kotlin.concurrent.thread
 
 /**
@@ -116,6 +117,7 @@ class GameBuildService : Service() {
             is GameBuild.Outcome.Failed -> {
                 state.wanted = false
                 state.error = outcome.message
+                state.errorPlain = outcome.plain
                 // The app does not try by itself again what has just failed:
                 // the launcher says the code is to be built, and why it was not.
                 if (state.automatic) state.stopped = true
@@ -176,6 +178,11 @@ class GameBuildService : Service() {
         var error: String
             get() = store.getString("error", "").orEmpty()
             set(value) = store.edit().putString("error", value).apply()
+
+        /** Whether [error] is a sentence for the player that is shown as it is (GameBuild.Outcome.Failed.plain), not the build's own words. */
+        var errorPlain: Boolean
+            get() = store.getBoolean("errorPlain", false)
+            set(value) = store.edit().putBoolean("errorPlain", value).apply()
 
         /** The build in hand, or the last, was started by the app after an update of it (GameUpdate), not by the player. */
         var automatic: Boolean
@@ -276,6 +283,12 @@ class GameBuildService : Service() {
          * the front, which is when a foreground service may be started.
          */
         fun resumeIfInterrupted(context: Context) {
+            // The system ended the app while Android's question about the build tools was open (the player
+            // allowed installs in Settings): the question is asked again (SetupResume).
+            SetupResume.recover(context)
+            // The player installed the build tools by hand after Android's question failed or was never answered:
+            // what was left over is dropped and the build starts again (ToolsHelp).
+            if (ToolsHelp.carryOnIfInstalled(context)) return
             val state = State(context)
             if (!state.wanted || state.paused || GameBuild.progress.running) return
             // Android still asks the player about the toolchain package.
@@ -288,17 +301,30 @@ class GameBuildService : Service() {
             start(context, state.automatic)
         }
 
+        /**
+         * The word for what a step builds: a title of the disc, or one a title update adds ([fromUpdate]), which is
+         * the update's campaign ([updateCampaign]: an update that makes both of a game's executables another) or its
+         * multiplayer. The text said "multiplayer with your title update" of the campaign's library too.
+         */
+        @StringRes
+        internal fun buildName(fromUpdate: Boolean, multiplayer: Boolean, updateCampaign: Boolean): Int = when {
+            fromUpdate && updateCampaign -> R.string.build_name_update_campaign
+            fromUpdate -> R.string.build_name_update
+            multiplayer -> R.string.build_name_multiplayer
+            else -> R.string.build_name_campaign
+        }
+
         /** [progress] in a line, for the notification and the screen. */
         fun describe(context: Context, progress: GameBuild.Progress): String {
             val title = GameBuild.kit(context)?.titles?.firstOrNull { it.library == progress.library }
             val name = context.getString(
-                when {
+                buildName(
                     // The one a title update adds beside the disc's; Black Ops
                     // III's two are its only ones and go by their own names.
-                    title?.fromUpdate == true && title.title == null -> R.string.build_name_update
-                    title?.title == Title.MULTIPLAYER -> R.string.build_name_multiplayer
-                    else -> R.string.build_name_campaign
-                },
+                    fromUpdate = title?.fromUpdate == true && title.title == null,
+                    multiplayer = title?.title == Title.MULTIPLAYER,
+                    updateCampaign = TitleUpdate.LIBRARY_SP.isNotEmpty() && progress.library == TitleUpdate.LIBRARY_SP,
+                ),
             )
             return when (progress.step) {
                 GameBuild.Step.IDLE -> context.getString(R.string.build_starting)

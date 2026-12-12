@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s è incompleto: copialo di nuovo dalla console.</string>
     <string name="dlc_check_other_game">%1$s è per un altro gioco (%2$s), non per questo.</string>
     <string name="dlc_check_other_kind">%1$s non è un map pack né un aggiornamento di questo gioco.</string>
+    <string name="dlc_check_wrong_update">%1$s è l\'aggiornamento del titolo %2$d, ma questa app richiede l\'aggiornamento del titolo %3$d (il file chiamato %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s è un aggiornamento del titolo. Questo gioco non ne richiede nessuno: usa il disco così com\'è, quindi lascia fuori l\'aggiornamento.</string>
     <string name="dlc_check_not_a_package">%1$s non è un pacchetto proveniente dal disco rigido di una console.</string>
     <string name="dlc_check_twice">%1$s è presente due volte; viene usata la copia più recente.</string>
+    <string name="dlc_unusable">%1$s è nell\'elenco, ma non è stato possibile usarlo: %2$s. Copialo di nuovo dalla console.</string>
+    <string name="dlc_unusable_table">la sua tabella dei file non è leggibile</string>
+    <string name="dlc_unusable_file">%1$s termina oltre la fine del pacchetto</string>
     <string name="aw_install_disc_needed">Il disco di gioco è pronto. Ora scegli l\'immagine del secondo disco, quello di installazione: anche i suoi file servono al gioco.</string>
     <string name="aw_game_disc_needed">Il disco di installazione è pronto. Ora scegli l\'immagine del disco di gioco.</string>
     <string name="install_failed">L\'installazione non è terminata:\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">Ogni impostazione di una preimpostazione, singolarmente: risoluzione, limite frame rate, ombre del sole, moltiplicatore di rendering, risoluzione dinamica e driver grafico. Se ne modifichi una, la preimpostazione diventa Personalizzato.</string>
     <string name="section_advanced">Grafica avanzata</string>
     <string name="advanced_intro">Risoluzione, limite frame rate e ombre del sole si possono cambiare anche dal menu del gioco mentre giochi, con effetto immediato. Moltiplicatore di rendering, risoluzione dinamica e driver grafico hanno effetto al prossimo avvio del gioco.</string>
+    <string name="advanced_intro_mali">Limite frame rate e ombre del sole si possono cambiare anche dal menu del gioco mentre giochi, con effetto immediato. Scala di risoluzione (con questo chip imposta la dimensione della scena 3D), moltiplicatore di rendering, risoluzione dinamica e driver grafico hanno effetto al prossimo avvio del gioco.</string>
     <string name="advanced_back">Torna a Grafica</string>
     <string name="resolution">Scala di risoluzione: %1$d%%</string>
     <string name="resolution_hint">La percentuale dei pixel dello schermo con cui viene creata l\'immagine, che poi lo schermo ingrandisce. Dal 60 al 75% il risultato è vicino all\'immagine originale della console.</string>
+    <string name="resolution_mali">Scala di risoluzione (scena 3D): %1$d%%</string>
+    <string name="resolution_hint_mali">Con questo chip grafico (un Mali) imposta la dimensione della scena 3D e non quella dell\'intera immagine: la larghezza massima con cui la scena viene disegnata. Finché non sposti il cursore, la scena viene disegnata come prima: intera, ridotta solo quando il chip grafico è in ritardo. I valori più bassi la fanno partire più piccola, fino al 35%. Menu e HUD restano nitidi. Richiede il riavvio del gioco.</string>
     <string name="render_scale">Moltiplicatore di rendering: %1$dx</string>
     <string name="render_scale_hint">Disegna tutto due o tre volte più largo e alto rispetto alla console, per bordi più nitidi, con un carico sul chip grafico da due a quattro volte maggiore. Richiede il riavvio del gioco.</string>
     <string name="scene">Risoluzione dinamica: %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">Le ombre proiettate dal sole costano un quinto o più di un fotogramma. Auto le mostra dove mezzo minuto di gioco ha mantenuto il frame rate con margine; Attivato le mantiene con un frame rate più basso; Disattivato non le disegna mai.</string>
     <string name="small_gpu">Modalità chip grafico piccolo: %1$s</string>
     <string name="small_gpu_hint">Per telefoni e console portatili con un chip grafico piccolo. Il gioco disegna un\'immagine più piccola, menu e HUD compresi, e lo schermo la ingrandisce: più morbida e più veloce. Auto la attiva con un chip Mali a uno o due core. Ha effetto al prossimo avvio del gioco.</string>
+    <string name="picture_shape">Formato dell\'immagine: %1$s</string>
+    <string name="picture_shape_hint">16:9 è l\'immagine della console. 4:3 è la modalità 4:3 propria del gioco: menu, HUD e campo visivo sono disposti per uno schermo 4:3 e l\'immagine è mostrata tra barre nere ai lati (estesa fino ai bordi se Riempi lo schermo è attivo). Ha effetto al prossimo avvio del gioco.</string>
     <string name="depth_of_field">Profondità di campo: %1$s</string>
     <string name="depth_of_field_hint">La sfocatura del gioco per ciò che è fuori fuoco, come quello che hai vicino quando miri dal mirino. Disattivato la toglie: uno o due millisecondi del chip grafico per fotogramma dove una scena la usa, e un\'immagine più nitida.</string>
     <string name="menu_depth_of_field">Profondità di campo</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">Ruotando il telefono ruota la visuale, in aggiunta a ciò che fanno il dito o la levetta di un controller: in orizzontale come l\'ago di una bussola, su e giù inclinando il bordo superiore. Con Durante la mira, solo finché tieni premuto Mira.</string>
     <string name="gyro_sensitivity">Sensibilità giroscopio: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Giroscopio: inverti la visuale a sinistra e destra</string>
+    <string name="invert_gyro_hint">Inverte solo la sinistra e la destra del giroscopio, oltre ai due interruttori qui sopra (che valgono insieme per il dito e per il giroscopio). Per una console il cui giroscopio gira la visuale al contrario in orizzontale: ruotando la console a destra la visuale va a sinistra, mentre su e giù sono giusti, come sul Retroid Pocket Flip 2. Disattivato per impostazione predefinita.</string>
     <string name="gyro_missing">Questo dispositivo non ha un giroscopio leggibile dall\'app.</string>
     <string name="edit_controls_where">I comandi su schermo si modificano nel gioco: metti in pausa e scegli “Modifica comandi”.</string>
     <string name="forget_install">Dimentica i file installati</string>
@@ -409,12 +421,18 @@
     <string name="menu">Menu</string>
     <string name="resume">Continua</string>
     <string name="edit_controls">Modifica comandi</string>
+    <string name="menu_button">Pulsante Menu</string>
+    <string name="menu_button_shown">Visibile</string>
+    <string name="menu_button_hidden">Nascosto</string>
+    <string name="menu_button_hint">Disattivato nasconde il pulsante Menu in alto a destra nel gioco. Per aprire allora il menu, premi ◀◀ e ▶ insieme sullo schermo, Select e Start insieme su un controller, oppure usa Indietro.</string>
+    <string name="menu_hidden_notice">Menu nascosto. Per aprirlo, premi ◀◀ e ▶ insieme (Select + Start su un controller) o usa Indietro.</string>
     <string name="edit_controls_short">Modifica</string>
     <string name="menu_graphics">Grafica</string>
     <string name="menu_gamepad">Controller fisici</string>
     <string name="menu_bots">Bot nelle mie partite</string>
     <string name="menu_bots_none">Nessuno</string>
     <string name="menu_resolution">Scala di risoluzione</string>
+    <string name="menu_resolution_mali">Scala di risoluzione (scena 3D)</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">Nitidezza</string>
     <string name="menu_fps_limit">Limite frame rate</string>
@@ -468,6 +486,9 @@
     <string name="picture_wrong_title">L’immagine è sbagliata?</string>
     <string name="picture_noise">Il gioco è in esecuzione, ma da 20 secondi l’immagine sembra rumore.</string>
     <string name="picture_flat">Il gioco è in esecuzione, ma da un minuto lo schermo è di un solo colore.</string>
+    <string name="title_stopped_title">Il gioco si è fermato</string>
+    <string name="title_stopped_message">Il gioco si è fermato durante l’avvio: da un minuto lo schermo è di un solo colore e il gioco stesso non va avanti da %1$d secondi. Non dipende dal driver grafico, e un altro driver non servirebbe.\n\nCosa fare: avviare di nuovo il gioco. Se si ferma ancora, inviare il log.\n\nCondividi log invia ciò che serve per segnalare un bug.</string>
+    <string name="title_stopped_restart">Avvia di nuovo</string>
     <string name="picture_fine">L’immagine va bene</string>
     <string name="driver_share_label">Importa come driver grafico</string>
     <string name="import_driver_link">Importa da un link</string>
@@ -483,6 +504,7 @@
     <string name="driver_testing">Test di %1$s\u2026</string>
     <string name="driver_test_passed">%1$s ha superato il test su questo telefono ed è in uso.</string>
     <string name="driver_test_failed">Questo driver non ha superato il test su questo telefono e non è stato selezionato:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Il test di questo driver non è terminato su questo telefono, il che non dice nulla sul driver, e non è stato selezionato:\n\n%1$s\n\nRipeti il test o usalo comunque.</string>
     <string name="driver_use_anyway">Usa comunque</string>
     <string name="driver_status_good">Ha mostrato il gioco su questo telefono</string>
     <string name="driver_status_ok">Ha superato il test su questo telefono</string>
@@ -516,6 +538,12 @@
     <string name="stats_line">%1$.0f fps   %2$d MB texture   %3$d×%4$d</string>
     <string name="run_channel">Gioco in esecuzione</string>
     <string name="run_working">In esecuzione. Uscire dall\'app non chiude il gioco.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">In pausa mentre sei via. Apri il gioco per continuare.</string>
+    <string name="run_kept_host">La tua partita continua per gli altri giocatori mentre sei via. Termina tra %1$d min.</string>
+    <string name="run_kept_guest">Sei ancora nella partita mentre sei via. La lasci tra %1$d min.</string>
+    <string name="run_ended">La partita è terminata: può essere mantenuta solo per un tempo limitato mentre sei via. Apri il gioco per continuare.</string>
+    <string name="run_end_match">Termina partita</string>
     <string name="edit_pick_one">Tocca un comando per selezionarlo. Trascinalo per spostarlo, pizzica per ridimensionarlo.</string>
     <string name="edit_selected">%1$s — trascina per spostare, pizzica per ridimensionare</string>
     <string name="edit_selected_fixed">%1$s — trascina per spostare</string>
@@ -559,6 +587,7 @@
     <string name="build_name_multiplayer">multigiocatore</string>
     <string name="build_name_update">multigiocatore con il tuo title update</string>
     <string name="build_update_missing">L\'aggiornamento del titolo non è più nella cartella DLC: aggiungilo di nuovo in Aggiungi DLC.</string>
+    <string name="build_update_hint">Questa app richiede l\'aggiornamento del titolo %1$d (il file chiamato %2$s). Se è quello che hai aggiunto, copialo di nuovo dalla console: un file danneggiato o interrotto fallisce allo stesso modo.</string>
     <string name="build_step_prepare">Estrazione della toolchain: %1$d di %2$d file</string>
     <string name="build_step_toolchain">Download del pacchetto toolchain: %1$d di %2$d MB</string>
     <string name="build_step_recompile">Ricompilazione: %1$s</string>
@@ -641,6 +670,8 @@
     <string name="setup_disc_incomplete">Questo è %1$s, ma manca una parte del disco (il multigiocatore). Scegli il file .iso completo del tuo disco.</string>
     <string name="setup_disc_version">Questo è %1$s, ma il suo eseguibile è la versione %2$s e questa app supporta la versione %3$s (un\'altra regione, edizione o stampa del disco). Scegli un\'immagine del disco supportato.</string>
     <string name="setup_disc_version_found">Questo è %1$s, ma il suo eseguibile è la versione %2$s, che questa app non supporta (un\'altra regione, edizione o stampa del disco).</string>
+    <string name="setup_disc_version_newer">Questo è %1$s, ma il suo eseguibile è la versione %2$s, una build più recente della versione %3$s supportata da questa app. È una stampa successiva o una ristampa del disco, oppure un\'immagine con un aggiornamento del titolo già integrato. L\'app accetta solo l\'edizione %4$s per cui è stata fatta, così com\'è stata stampata. Scegli un\'immagine di quel disco.</string>
+    <string name="setup_disc_version_older">Questo è %1$s, ma il suo eseguibile è la versione %2$s, una build più vecchia della versione %3$s supportata da questa app (una stampa iniziale). L\'app accetta solo l\'edizione %4$s per cui è stata fatta. Scegli un\'immagine di quel disco.</string>
     <string name="setup_disc_altered">Questo è %1$s, ma %2$s non è quello del disco: il file è stato modificato o danneggiato quando è stata creata l\'immagine. Crea di nuovo il file .iso dal tuo disco.</string>
     <string name="setup_disc_permission">Android non consente più a questa app di leggere %1$s: il permesso di leggerlo è stato revocato. Scegli di nuovo il file .iso.</string>
     <string name="setup_disc_unreadable">Impossibile leggere %1$s fino alla fine (%2$s). Il file potrebbe essere danneggiato, oppure la scheda o l\'unità su cui si trova ha avuto un guasto. Sceglilo di nuovo, o copialo prima nella memoria del telefono.</string>
@@ -661,10 +692,12 @@
     <string name="disc_check_hashing">Confronto del tuo file .iso con il disco supportato: %1$d%%</string>
     <string name="disc_check_same">Il tuo file .iso è identico al disco supportato (SHA-256 controllato).</string>
     <string name="disc_check_differs">Il tuo file .iso ha la dimensione del disco supportato, ma il contenuto è diverso (SHA-256): potrebbe essere danneggiato o l\'immagine di un\'altra stampa del disco. Se il gioco si ferma con un errore di lettura del disco, crea di nuovo il file .iso dal tuo disco.</string>
+    <string name="wrong_disc_lead">Questo non è il disco supportato (%1$s). Usa la tua copia di quella versione.</string>
+    <string name="wrong_disc_checking">La configurazione sta ancora confrontando il tuo file .iso con il disco supportato (%1$s), quindi non può ancora dire se sia questa la causa.</string>
     <string name="setup_build_heading">Compila il gioco</string>
     <string name="setup_build_heading_update">Compila di nuovo il gioco</string>
-    <string name="setup_build_sentence">Ora l\'app compila %1$s dal tuo disco, qui su questo dispositivo. Sono incluse sia la campagna che il multigiocatore. Di solito ci vogliono da 3 a 15 minuti. Se Android chiede delle notifiche, consentile: mostrano a che punto è la compilazione.</string>
-    <string name="setup_build_sentence_tools">Ora l\'app compila %1$s dal tuo disco, qui su questo dispositivo. Sono incluse sia la campagna che il multigiocatore. Di solito ci vogliono da 3 a 15 minuti.\n\nLa prima volta l\'app scarica i suoi strumenti di compilazione (circa 45 MB) e Android chiede tre cose. Notifiche: tocca Consenti. Installazione di app sconosciute: tocca Impostazioni, attiva Consenti da questa origine, poi torna qui. Installare questa app: tocca Installa.</string>
+    <string name="setup_build_sentence">Ora l\'app compila %1$s dal tuo disco, qui su questo dispositivo. Sono incluse sia la campagna che il multigiocatore. Di solito ci vogliono da 3 a 15 minuti su un telefono recente e da 10 a 41 su uno più lento, come lo Skyth K56. Se Android chiede delle notifiche, consentile: mostrano a che punto è la compilazione.</string>
+    <string name="setup_build_sentence_tools">Ora l\'app compila %1$s dal tuo disco, qui su questo dispositivo. Sono incluse sia la campagna che il multigiocatore. Di solito ci vogliono da 3 a 15 minuti su un telefono recente e da 10 a 41 su uno più lento, come lo Skyth K56.\n\nLa prima volta l\'app scarica i suoi strumenti di compilazione (circa 45 MB) e Android chiede tre cose. Notifiche: tocca Consenti. Installazione di app sconosciute: tocca Impostazioni, attiva Consenti da questa origine, poi torna qui. Installare questa app: tocca Installa.</string>
     <string name="setup_build_sentence_update">Con questo aggiornamento dell\'app, %1$s va ricompilato dal tuo disco. Ci vuole qualche minuto. Salvataggi e impostazioni restano.</string>
     <string name="setup_build_begin">COMPILA IL GIOCO</string>
     <string name="setup_build_running">Compilazione di %1$s dal tuo disco: campagna e multigiocatore.</string>
@@ -686,6 +719,13 @@
     <string name="setup_build_download">Impossibile scaricare gli strumenti di compilazione. Controlla la connessione a internet, poi tocca Riprova.</string>
     <string name="setup_build_tools_refused">Gli strumenti di compilazione non sono stati installati. Tocca Riprova. Quando Android lo chiede, tocca Impostazioni e attiva Consenti da questa fonte se richiesto, torna qui e tocca Installa.</string>
     <string name="setup_retry">RIPROVA</string>
+    <string name="tools_stuck_title">Gli strumenti di compilazione non sono installati</string>
+    <string name="tools_stuck_failed">Android non ha installato gli strumenti di compilazione (%1$s). Su alcuni telefoni la sua domanda di installazione non compare mai o non si può rispondere. Non c\'è nulla di sbagliato nel disco o nei tuoi file.</string>
+    <string name="tools_stuck_unanswered">La domanda di Android sull\'installazione degli strumenti di compilazione aspetta da un po\' la tua risposta. Su alcuni telefoni non compare mai o non si può rispondere. Non c\'è nulla di sbagliato nel disco o nei tuoi file.</string>
+    <string name="tools_try_again">RIPROVA</string>
+    <string name="tools_open_install_settings">Apri le impostazioni di installazione</string>
+    <string name="tools_install_by_hand">Installa a mano</string>
+    <string name="tools_by_hand_steps">1. Tocca Installa a mano: il browser scarica recomp-toolchain.apk.\n2. Apri il file scaricato e tocca Installa, poi torna qui: la compilazione prosegue da sola.</string>
     <string name="setup_share_log">Condividi log</string>
     <string name="build_notice_title">Compilazione del gioco</string>
     <string name="build_done_notice">Il gioco è compilato. Tocca per giocare.</string>
@@ -747,7 +787,8 @@
     <string name="hud_lan">Giocatori rilevati sulla rete locale: %1$d</string>
     <string name="console_title">Comando console</string>
     <string name="console_run">Esegui</string>
-    <string name="console_hint">es. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">es. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">es. cg_fov 85…</string>
     <string name="console_fov_wide">Visuale ampia (85°)</string>
     <string name="console_fov_default">Visuale predefinita (65°)</string>
     <string name="console_show_fps">Mostra FPS</string>
@@ -774,4 +815,16 @@
     <string name="driver_rescue_keep">Tieni il mio</string>
     <string name="status_disc_not_set">%1$s si gioca dal suo file .iso, e non ne è impostato nessuno: la cartella del gioco contiene solo gli eseguibili, e il file .iso non è stato trovato dov\'era né in Download. Sceglilo di nuovo; i salvataggi restano.</string>
     <string name="choose_disc_image">Scegli il file .iso</string>
+    <string name="notice_preparing_graphics">Preparazione della grafica per questo livello (solo la prima volta)…</string>
+    <string name="driver_gate_title">Il driver grafico di questo telefono non può ancora eseguire il gioco</string>
+    <string name="driver_gate_message">L’app ha disegnato una piccola immagine di prova con il driver grafico di questo telefono e il risultato era sbagliato (%1$s).\n\nIl gioco molto probabilmente mostrerebbe una schermata nera, o solo una parte della sua immagine. È il driver del chip grafico del telefono, non qualcosa che hai fatto tu (%2$s).\n\nTocca Condividi log e mandacelo, così il gioco potrà essere fatto funzionare su questo chip. Puoi comunque provare il gioco così com’è.</string>
+    <string name="driver_gate_try">Prova comunque</string>
+    <string name="driver_checking">Controllo del driver grafico di questo telefono…</string>
+    <string name="graphics_check_title">Questo telefono non può eseguire il gioco</string>
+    <string name="graphics_check_message">Nessuna impostazione e nessun altro driver grafico può aggiungere ciò che il renderer del gioco richiede qui. I giochi richiedono uno Snapdragon 865 o superiore, oppure una Mali-G57 o più recente.\n\nChip grafico: %1$s\nDriver: %2$s\nManca: %3$s\n\nSe pensi che sia un errore, tocca Continua comunque.</string>
+    <string name="graphics_check_continue">Continua comunque</string>
+    <string name="device_lost_message">Il driver %1$s ha perso il chip grafico.\nScegli un altro driver, o quello del telefono: Aiuto e impostazioni › Driver grafico.\n\nIl gioco si è chiuso perché il driver ha reimpostato il chip mentre il gioco disegnava, e nulla di ciò che gli è stato inviato dopo ha potuto completarsi. Non è il driver del telefono; un altro potrebbe comportarsi diversamente.</string>
+    <string name="device_lost_message_own">Il gioco si è chiuso perché il driver grafico ha perso il chip grafico: il driver ha reimpostato il chip mentre il gioco disegnava, e nulla di ciò che gli è stato inviato dopo ha potuto completarsi.\n\nIl driver in uso era quello del telefono.</string>
+    <string name="driver_status_lost">Ha perso il chip grafico in una partita su questo telefono</string>
+    <string name="driver_status_lost_times">Ha perso il chip grafico in una partita su questo telefono (×%1$d)</string>
 </resources>

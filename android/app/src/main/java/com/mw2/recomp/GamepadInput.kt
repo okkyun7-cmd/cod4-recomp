@@ -8,7 +8,6 @@ import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import kotlin.math.abs
 
 /**
  * A physical controller, turned into the same state the touch pad produces.
@@ -31,7 +30,7 @@ class GamepadInput {
     private val slots = PadSlots()
     private val buttons = IntArray(4)
     private val axes = Array(4) { FloatArray(4) }       // lx, ly, rx, ry
-    private val triggers = Array(4) { IntArray(2) }
+    private val triggers = Array(4) { PadTriggers() }
 
     private var inputManager: InputManager? = null
 
@@ -91,8 +90,7 @@ class GamepadInput {
         for (slot in 0 until 4) {
             buttons[slot] = 0
             axes[slot].fill(0f)
-            triggers[slot][0] = 0
-            triggers[slot][1] = 0
+            triggers[slot].release()
             push(slot)
         }
     }
@@ -120,8 +118,7 @@ class GamepadInput {
         val slot = gone.slot
         buttons[slot] = 0
         axes[slot].fill(0f)
-        triggers[slot][0] = 0
-        triggers[slot][1] = 0
+        triggers[slot].release()
         push(slot)
         NativeBridge.nativePadConnected(slot, false)
     }
@@ -164,6 +161,17 @@ class GamepadInput {
         val fromPad = source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
             source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
         if (!fromPad) return false
+        // L2 and R2 as keys: a pad with switches for triggers sends no axis (PadTriggers).
+        PadTriggers.sideOf(event.keyCode)?.let { side ->
+            val slot = slotFor(event.deviceId) ?: return false
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> triggers[slot].key(side, true)
+                KeyEvent.ACTION_UP -> triggers[slot].key(side, false)
+                else -> return false
+            }
+            push(slot)
+            return true
+        }
         val bit = bitFor(event.keyCode)
         if (bit == 0) return false
         val slot = slotFor(event.deviceId) ?: return false
@@ -180,69 +188,39 @@ class GamepadInput {
         if (!enabled) return false
         if (event.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK) return false
         if (event.action != MotionEvent.ACTION_MOVE) return false
-        val lx = axis(event, MotionEvent.AXIS_X)
-        val ly = axis(event, MotionEvent.AXIS_Y)
-        val rx = if (has(event, MotionEvent.AXIS_Z)) axis(event, MotionEvent.AXIS_Z)
-        else axis(event, MotionEvent.AXIS_RX)
-        val ry = if (has(event, MotionEvent.AXIS_RZ)) axis(event, MotionEvent.AXIS_RZ)
-        else axis(event, MotionEvent.AXIS_RY)
-        val lt = event.getAxisValue(MotionEvent.AXIS_LTRIGGER).takeIf { it > 0f }
-            ?: event.getAxisValue(MotionEvent.AXIS_BRAKE)
-        val rt = event.getAxisValue(MotionEvent.AXIS_RTRIGGER).takeIf { it > 0f }
-            ?: event.getAxisValue(MotionEvent.AXIS_GAS)
-        // Some pads report the d-pad as a hat rather than as keys.
-        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        // Android hands over what a pad reported between two frames as one event: the newest report is the
+        // event's own values, the older ones are its history. A trigger pulled and let go inside one frame
+        // (a tap) is in the history and nowhere else, so every report is read, oldest first, and what is a
+        // button (the triggers, the hat) is passed on as it was: the runtime's tap latch can only keep a
+        // pull it was told of (PadReplay).
+        val readings = PadReadings.of(event)
 
         // A device with no slot gets one for a press, not for a stick at
         // rest: a pad's first report on connecting is its sticks centred.
-        val atRest = lx == 0f && ly == 0f && rx == 0f && ry == 0f && lt <= 0.1f && rt <= 0.1f &&
-            abs(hatX) <= 0.5f && abs(hatY) <= 0.5f
-        if (atRest && slots.slotOf(event.deviceId) == null) return true
+        if (readings.all { it.atRest } && slots.slotOf(event.deviceId) == null) return true
         val slot = slotFor(event.deviceId) ?: return false
 
-        axes[slot][0] = lx
+        // The sticks are the newest report's.
+        val newest = readings.last()
+        axes[slot][0] = newest.lx
         // The guest's sticks point up; Android's point down.
-        axes[slot][1] = -ly
-        axes[slot][2] = LookInvert.stickX(rx, invertRightX)
-        axes[slot][3] = -ry
+        axes[slot][1] = -newest.ly
+        axes[slot][2] = LookInvert.stickX(newest.rx, invertRightX)
+        axes[slot][3] = -newest.ry
 
-        triggers[slot][0] = (lt.coerceIn(0f, 1f) * 255f).toInt()
-        triggers[slot][1] = (rt.coerceIn(0f, 1f) * 255f).toInt()
-
-        var bits = buttons[slot] and
-            (NativeBridge.UP or NativeBridge.DOWN or NativeBridge.LEFT or NativeBridge.RIGHT).inv()
-        if (hatX < -0.5f) bits = bits or NativeBridge.LEFT
-        if (hatX > 0.5f) bits = bits or NativeBridge.RIGHT
-        if (hatY < -0.5f) bits = bits or NativeBridge.UP
-        if (hatY > 0.5f) bits = bits or NativeBridge.DOWN
-        buttons[slot] = bits
-
-        push(slot)
+        for (state in PadReplay.pushes(readings, triggers[slot], buttons[slot])) {
+            buttons[slot] = state.buttons
+            push(slot, state)
+        }
         return true
     }
 
-    private fun has(event: MotionEvent, axis: Int): Boolean =
-        event.device?.getMotionRange(axis, event.source) != null
-
-    /**
-     * One axis, with the device's own flat zone taken out. A worn stick that
-     * rests at 0.12 would otherwise walk the player into a wall; the device
-     * knows how far it drifts and says so.
-     */
-    private fun axis(event: MotionEvent, which: Int): Float {
-        val range = event.device?.getMotionRange(which, event.source)
-        val raw = event.getAxisValue(which)
-        val flat = range?.flat ?: 0.05f
-        val dead = maxOf(flat, 0.08f)
-        if (abs(raw) <= dead) return 0f
-        val sign = if (raw < 0) -1f else 1f
-        return sign * ((abs(raw) - dead) / (1f - dead)).coerceIn(0f, 1f)
-    }
-
-    private fun push(slot: Int) {
+    private fun push(
+        slot: Int,
+        state: PadPush = PadPush(buttons[slot], triggers[slot].value(PadTriggers.LEFT), triggers[slot].value(PadTriggers.RIGHT)),
+    ) {
         NativeBridge.nativePadState(
-            slot, buttons[slot], triggers[slot][0], triggers[slot][1],
+            slot, state.buttons, state.leftTrigger, state.rightTrigger,
             axes[slot][0], axes[slot][1], axes[slot][2], axes[slot][3],
         )
     }

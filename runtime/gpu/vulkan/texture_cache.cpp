@@ -19,6 +19,12 @@
 #include "../../platform.h"
 #include "../../stutters.h"
 #include "../../words_hash.h"
+#include "../../file_commit.h"
+#include "../../title.h"
+#include "textures_ahead.h"
+#ifdef MW2_ANDROID
+#include "../../android/android.h"
+#endif
 
 #ifndef MW2_HAVE_VULKAN
 // No loader, so nothing here can be built. Every caller tolerates a cache that
@@ -60,7 +66,11 @@ uint64_t vk::textures::Budget() { return 0; }
 void vk::textures::SetBudget(uint64_t) {}
 void vk::textures::MemoryWritten(uint32_t, uint32_t) {}
 uint64_t vk::textures::Epoch() { return 0; }
+uint32_t vk::textures::NameOf(uint64_t) { return 0; }
+void vk::textures::Rebind(uint64_t) {}
 void vk::textures::BeginUploads(uint32_t) {}
+void vk::textures::FrameDrew(bool) {}
+void vk::textures::UploadAhead() {}
 #else
 
 #include <algorithm>
@@ -152,26 +162,23 @@ namespace
     struct Image
     {
         VkImage image = VK_NULL_HANDLE;
-        vk::imagememory::Range memory;
-        VkImageView view = VK_NULL_HANDLE;
-        // Borrowed from the sampler cache; what an id that names no sampler
-        // of its own is sampled with, and its place in the bindless set.
-        VkSampler sampler = VK_NULL_HANDLE;
-        uint32_t samplerSlot = 0;
+        // What binding the image reads and writes, together here. An image
+        // is some 450 bytes, a segment binds a few dozen and a frame is
+        // forty segments: with these spread over the whole of it, each bind
+        // went to six of its cache lines.
+        //
         // The view the bindless set holds at this id; null when it holds none
         // that is still good.
         VkImageView written = VK_NULL_HANDLE;
-        VkFormat format = VK_FORMAT_UNDEFINED;
-        uint32_t width = 0, height = 0;
         // One over the extent of level 0 each way, the third a volume's
         // depth: what Handle gives a pixel shader that takes its textures'
         // sizes from the draw's record (shader::PixelArena::Texels). Set
         // where the image is made (MakeImage) or its view borrowed (Adopt).
         float perTexel[3] = { 1.0f, 1.0f, 1.0f };
-        uint32_t blocksWide = 0, blocksHigh = 0, bytesPerBlock = 0;
-        uint32_t blockWidth = 1, blockHeight = 1;
-        uint32_t swizzle = 0x688;             // XYZW, the identity
-        VkDeviceSize bytes = 0;
+        // Borrowed from the sampler cache; what an id that names no sampler
+        // of its own is sampled with, and its place in the bindless set.
+        VkSampler sampler = VK_NULL_HANDLE;
+        uint32_t samplerSlot = 0;
         // Recorded, but a 1D texture is still made a 2D image one row tall: the
         // translator samples every 1D fetch as 2D at v = 0, because the title
         // also reads 2D textures along a line through 1D fetches, and a module
@@ -185,10 +192,35 @@ namespace
         // zero.
         uint32_t layers = 1;
         bool volume = false;
+        uint64_t checkedFrame = ~uint64_t(0);   // the frame its memory was last looked at in
+        uint64_t boundSegment = ~0ull;   // the last segment a draw of which bound it
+        bool rewritten = false;
+        // Read from a block that looked never written, and when that was first
+        // seen; read again at the end of its segment (EndSegment).
+        bool fromAnEmptyBlock = false, countedDrawn = false;
+        uint64_t emptySince = 0;
+        size_t sourceBytes = 0;
+        bool borrowed = false;                // the view belongs to someone else
+        // The mip chain's memory, signed together with the base's; zero for a
+        // texture with no chain.
+        uint32_t mipAddress = 0;
+        size_t mipBytes = 0;
+        // The frame of its replacement (`skin`) the image shows, when that
+        // is an animation (Animate); kStill for a single picture.
+        uint32_t frame = gpu::replace::kStill;
+        uint64_t lastBound = 0;               // the frame, for eviction
+        // And the rest.
+        vk::imagememory::Range memory;
+        VkImageView view = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t width = 0, height = 0;
+        uint32_t blocksWide = 0, blocksHigh = 0, bytesPerBlock = 0;
+        uint32_t blockWidth = 1, blockHeight = 1;
+        uint32_t swizzle = 0x688;             // XYZW, the identity
+        VkDeviceSize bytes = 0;
         // A title that rewrites a texture in place leaves its fetch constant
         // alone, so the cache key cannot see it. The signature can.
         uint64_t signature = 0;
-        uint64_t checkedFrame = ~uint64_t(0);
         // How many frames to leave before signing this one again. A texture
         // that has not moved in a while is watched less and less, because
         // signing every bound texture every frame cost ten seconds of a ninety
@@ -210,8 +242,6 @@ namespace
         std::vector<uint32_t> writtenPages;
         bool partsKnown = false;
         uint32_t staged = 0;   // times staged; the draw list's version of it
-        uint64_t boundSegment = ~0ull;   // the last segment a draw of which bound it
-        bool rewritten = false;
         uint32_t address = 0, xenosFormat = 0;   // physical
         // Found rewritten at a bind while uploads are open: the read is left
         // to the end of the segment (RefreshRewritten), which looks at it again
@@ -219,10 +249,6 @@ namespace
         // `dueSignature` is what its memory signed as when that was found.
         bool restageDue = false;
         uint64_t dueSignature = 0;
-        // The mip chain's memory, signed together with the base's; zero for a
-        // texture with no chain.
-        uint32_t mipAddress = 0;
-        size_t mipBytes = 0;
         // Where each level is in the staged bytes. One level for anything
         // that did not come from a fetch constant with a chain.
         std::vector<gpu::TextureData::Level> levels;
@@ -232,23 +258,13 @@ namespace
         std::vector<std::array<uint32_t, 6>> names;
         std::array<uint32_t, 6> content{};   // its key in State::byContent
         uint32_t minLevel = 0;               // the lowest level it holds a picture for
-        // Read from a block that looked never written, and when that was first
-        // seen; read again at the end of its segment (EndSegment).
-        bool fromAnEmptyBlock = false, countedDrawn = false;
-        uint64_t emptySince = 0;
-        size_t sourceBytes = 0;
-        bool borrowed = false;                // the view belongs to someone else
         bool pinned = false;                  // never evicted: the magenta marker
         // The key of the replacement the image holds in place of the title's
         // bytes (gpu/texture_replace.h); zero for the title's own.
         uint64_t skin = 0;
-        // The frame of that replacement the image shows, when it is an
-        // animation (Animate); kStill for a single picture.
-        uint32_t frame = gpu::replace::kStill;
         // Nothing names it any more (Orphan): it stays as it is for the draws
         // already recorded with it, and goes once idle.
         bool orphaned = false;
-        uint64_t lastBound = 0;               // the frame, for eviction
         // The frame it last became the image of another fetch constant with
         // the same bytes (TakeHeld): once a frame at most.
         uint64_t takenFrame = ~uint64_t(0);
@@ -283,6 +299,40 @@ namespace
     };
     constexpr VkDeviceSize kStagingLeast = 8ull << 20, kStagingMost = 256ull << 20;
 
+    // Where an image's bytes are in guest memory, for the two walks that
+    // ask every image whether a range touches it (MemoryWritten,
+    // BoundInThisSegment). The image pool's copies ask a dozen times a
+    // frame, and a walk over the images themselves was a cache miss or two
+    // for each of a few thousand: 3.5% of the ring consumer on an AYN Thor
+    // in Modern Warfare 3's Survival. One for each image, beside them
+    // (State::spans); empty for an image that is not the cache's own or
+    // holds nothing.
+    struct Span
+    {
+        uint32_t from[2]{}, to[2]{};   // the base's bytes and the mip chain's
+        bool Touches(uint32_t first, uint32_t end) const
+        {
+            return (from[0] < end && to[0] > first) || (from[1] < end && to[1] > first);
+        }
+    };
+
+    Span SpanOf(const Image& image)
+    {
+        Span span;
+        if (!image.image || image.borrowed) return span;
+        if (image.sourceBytes)
+        {
+            span.from[0] = image.address;
+            span.to[0] = uint32_t(image.address + image.sourceBytes);
+        }
+        if (image.mipBytes)
+        {
+            span.from[1] = image.mipAddress;
+            span.to[1] = uint32_t(image.mipAddress + image.mipBytes);
+        }
+        return span;
+    }
+
     struct State
     {
         VkDevice device = VK_NULL_HANDLE;
@@ -297,6 +347,7 @@ namespace
         UploadSlot uploadSlots[vk::textures::kUploadSlots];
         UploadSlot* open = nullptr;   // uploads open between BeginUploads and EndSubmission
         uint64_t uploadsBatched = 0, uploadsAlone = 0, stagingOverflows = 0;
+        VkDeviceSize stagingPeak = 0;   // the largest a slot's staging buffer has been made
         // Set 1: every image two past its id, after the stand-ins, every
         // sampler at its slot (bindings.h).
         VkDescriptorPool bindlessPool = VK_NULL_HANDLE;
@@ -343,6 +394,19 @@ namespace
         uint64_t linearisedRefused = 0;   // no sRGB form of the format to linearise with
         // Ids are one-based indices into this, so zero is never a texture.
         std::vector<Image> images;
+        // Each image's span, brought up to date wherever an image is made,
+        // let go or given another address (NoteSpan).
+        std::vector<Span> spans;
+        uint64_t spanLooks = 0, staleSpans = 0;   // MW2_VERIFY_TEXTURE_SPANS
+        // For each 64 KB of the bank, the images with bytes in it, and for
+        // each image the last walk that met it (EachTouching): a walk asks
+        // the few images at its range and not all of them.
+        std::vector<std::vector<uint32_t>> spanBuckets;
+        std::vector<uint64_t> spanSeen;
+        uint64_t spanWalk = 0;
+        // How many times each id's image has lost its names (Unname), kept
+        // through the id's use for another image: vk::textures::NameOf.
+        std::vector<uint32_t> named;
         // A fetch constant names a texture and how it is sampled. byFetch has
         // the id for all six dwords, which is the image and the sampler;
         // byContent has the image for the dwords less the sampler's bits
@@ -357,18 +421,21 @@ namespace
         // In front of byFetch, which was 3.6% of the ring consumer on its own:
         // a segment asks for the same few hundred constants over and over, so
         // most lookups are answered here by one multiply and a compare of the
-        // six dwords. An entry is good while `fetchGeneration` is the one it
-        // was written under; that moves whenever byFetch loses an entry
-        // (Release, Shutdown), the only way a key's id there ever changes.
+        // six dwords. An entry is good while its key is byFetch's, which
+        // Unname sees to for the names it erases, and `fetchGeneration` is
+        // the one it was written under, which Shutdown moves.
         struct RecentFetch
         {
             std::array<uint32_t, 6> key{};
             uint64_t id = 0, generation = 0;
         };
-        static constexpr size_t kRecentFetches = 1024;
+        static constexpr size_t kRecentFetches = 4096;
         RecentFetch recentFetches[kRecentFetches];
         uint64_t fetchGeneration = 1;
         std::vector<uint64_t> freeIds;                // slots of g.images to use again
+        uint64_t slotRefusals = 0;                    // textures refused: the set was full
+        size_t nextSlotMilestone = 1024;              // the next count of slots NewSlot says
+        size_t peakSlots = 0;                         // the most slots of g.images in use at once
         // A sampler and its slot in the bindless set.
         struct Sampler { VkSampler sampler = VK_NULL_HANDLE; uint32_t slot = 0; };
         std::vector<Sampler> samplerList;             // an id's sampler, by its index less one
@@ -1019,6 +1086,110 @@ namespace
         return kind == 2 ? g.fallback3D : kind == 1 ? g.fallbackCube : g.fallback;
     }
 
+
+    // The 64 KB an address is in, for State::spanBuckets; whatever lies
+    // past the bank is in the last.
+    constexpr uint32_t kSpanShift = 16;
+    size_t SpanBucket(uint32_t address)
+    {
+        return std::min<size_t>(address >> kSpanShift, g.spanBuckets.size() - 1);
+    }
+
+    void IndexSpan(uint32_t index, const Span& span, bool add)
+    {
+        for (uint32_t part = 0; part < 2; part++)
+        {
+            if (span.to[part] <= span.from[part]) continue;
+            for (size_t b = SpanBucket(span.from[part]); b <= SpanBucket(span.to[part] - 1); b++)
+            {
+                std::vector<uint32_t>& bucket = g.spanBuckets[b];
+                const auto had = std::find(bucket.begin(), bucket.end(), index);
+                if (add)
+                {
+                    if (had == bucket.end()) bucket.push_back(index);
+                }
+                else if (had != bucket.end())
+                {
+                    *had = bucket.back();
+                    bucket.pop_back();
+                }
+            }
+        }
+    }
+
+    void NoteSpan(uint64_t id)
+    {
+        const uint32_t index = uint32_t(id - 1);
+        if (g.spanBuckets.empty()) g.spanBuckets.resize(size_t(1) << (29 - kSpanShift));
+        if (g.spanSeen.size() < g.spans.size()) g.spanSeen.resize(g.spans.size());
+        IndexSpan(index, g.spans[index], false);
+        g.spans[index] = SpanOf(g.images[index]);
+        IndexSpan(index, g.spans[index], true);
+    }
+
+    // Every image with bytes in [first, end), once each, until `visit`
+    // says true; whether one did.
+    template <typename Visit> bool EachTouching(uint32_t first, uint32_t end, Visit visit)
+    {
+        if (end <= first)
+        {
+            // A range of nothing, or one that runs off the end of the
+            // address space: asked of every image, as it always was.
+            for (size_t i = 0; i < g.spans.size(); i++)
+                if (g.spans[i].Touches(first, end) && visit(i)) return true;
+            return false;
+        }
+        if (g.spanBuckets.empty()) return false;
+        const uint64_t walk = ++g.spanWalk;
+        for (size_t b = SpanBucket(first); b <= SpanBucket(end - 1); b++)
+            for (const uint32_t index : g.spanBuckets[b])
+            {
+                if (g.spanSeen[index] == walk || !g.spans[index].Touches(first, end)) continue;
+                g.spanSeen[index] = walk;
+                if (visit(size_t(index))) return true;
+            }
+        return false;
+    }
+
+    bool VerifyingSpans()
+    {
+        static const bool on = diag::Flag("MW2_VERIFY_TEXTURE_SPANS");
+        return on;
+    }
+
+    // Under MW2_VERIFY_TEXTURE_SPANS, what a walk found through the buckets
+    // against what asking every span finds.
+    void VerifyWalk(uint32_t first, uint32_t end, uint64_t found, bool boundOnly)
+    {
+        if (!VerifyingSpans()) return;
+        uint64_t touching = 0;
+        for (size_t i = 0; i < g.spans.size(); i++)
+            if (g.spans[i].Touches(first, end) && (!boundOnly || g.images[i].boundSegment == g.segment)) touching++;
+        if (boundOnly ? (touching != 0) == (found != 0) : touching == found) return;
+        if (!g.staleSpans++)
+            LOGE("textures: a walk over %08X..%08X met %llu images through the buckets and %llu through the spans",
+                 first, end, (unsigned long long)found, (unsigned long long)touching);
+    }
+
+    // MW2_VERIFY_TEXTURE_SPANS=1: at every walk each span is made again
+    // from its image and compared with the one kept; how many walks there
+    // were and how many spans were found out of date is said at the end.
+    void VerifySpans()
+    {
+        static const bool on = diag::Flag("MW2_VERIFY_TEXTURE_SPANS");
+        if (!on) return;
+        g.spanLooks++;
+        for (size_t i = 0; i < g.images.size(); i++)
+        {
+            const Span now = SpanOf(g.images[i]);
+            const Span kept = i < g.spans.size() ? g.spans[i] : Span{};
+            if (std::memcmp(&now, &kept, sizeof now) == 0) continue;
+            if (!g.staleSpans++)
+                LOGE("textures: the span kept of image %zu is out of date: %08X..%08X, %08X..%08X kept and"
+                     " %08X..%08X, %08X..%08X held", i + 1, kept.from[0], kept.to[0], kept.from[1], kept.to[1],
+                     now.from[0], now.to[0], now.from[1], now.to[1]);
+        }
+    }
     // A slot of g.images, one-based: zero means nothing. A released image's
     // slot is used again; nothing still holds its id by then (Release).
     uint64_t NewSlot()
@@ -1030,9 +1201,25 @@ namespace
             return id;
         }
         // An id also places the image in the bindless set, which has room
-        // for so many.
-        if (ElementOf(g.images.size() + 1) >= vk::bindings::kImageCount) return 0;
+        // for so many (vk::pipeline::ImageCount).
+        if (ElementOf(g.images.size() + 1) >= vk::pipeline::ImageCount())
+        {
+            if (!g.slotRefusals++)
+                LOGI("textures: the bindless set is full: %zu image slots in use of %u, a texture is refused",
+                     g.images.size(), vk::pipeline::ImageCount());
+            return 0;
+        }
         g.images.emplace_back();
+        g.spans.emplace_back();
+        g.peakSlots = std::max(g.peakSlots, g.images.size());
+        // The most slots a level has used, said at each 1024 to 8192 and each 4096 after, so that a run
+        // the player or a harness ends without the report still says how near the set's end it came.
+        if (g.images.size() >= g.nextSlotMilestone)
+        {
+            LOGI("textures: %zu image slots in use of %u (the highest id so far)", g.images.size(),
+                 vk::pipeline::ImageCount());
+            g.nextSlotMilestone += g.nextSlotMilestone < 8192 ? 1024 : 4096;
+        }
         return uint64_t(g.images.size());
     }
 
@@ -1046,6 +1233,7 @@ namespace
         g.liveBytes += image.bytes;
         Image& stored = g.images[size_t(id - 1)];
         stored = image;
+        NoteSpan(id);
         WriteImage(ElementOf(id), stored);
     }
 
@@ -1223,7 +1411,7 @@ namespace
     bool MakeBindlessSet()
     {
         const VkDescriptorPoolSize sizes[2] = {
-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, vk::bindings::kImageCount },
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, vk::pipeline::ImageCount() },
             { VK_DESCRIPTOR_TYPE_SAMPLER, vk::bindings::kSamplerCount } };
         VkDescriptorPoolCreateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
         info.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
@@ -1345,10 +1533,17 @@ void vk::textures::Shutdown()
     if (!g.device) return;
     StopReaders();
     vkDeviceWaitIdle(g.device);
+    if (g.spanLooks)
+        LOGI("textures: the images' spans were checked at %llu walks: %llu found out of date",
+             (unsigned long long)g.spanLooks, (unsigned long long)g.staleSpans);
     for (Image& image : g.doomed) DestroyImage(image);
     g.doomed.clear();
     for (Image& image : g.images) DestroyImage(image);
     g.images.clear();
+    g.spans.clear();
+    g.spanBuckets.clear();
+    g.spanSeen.clear();
+    for (uint32_t& name : g.named) name++;
     g.freeIds.clear();
     g.byFetch.clear();
     g.fetchGeneration++;
@@ -1586,16 +1781,30 @@ namespace
         return content;
     }
 
+    size_t RecentFetchOf(const std::array<uint32_t, 6>& key);
+
     // Every name the cache knows the image by, forgotten: the next bind of
     // any of its fetch constants makes an image anew (Upload).
     void Unname(uint64_t id, const Image& image)
     {
         g.epoch++;
-        g.fetchGeneration++;
+        // What is kept of this id by its name (vk::textures::NameOf) is no
+        // longer good, nor the place each name erased had in front of
+        // byFetch; everything else kept is. With all of it thrown out at
+        // each image let go -- two or three a frame in Modern Warfare 3's
+        // Survival, whose pool never stops moving its images -- every
+        // texture a frame binds was looked up again through byFetch after
+        // each (3.3% of the ring consumer on an AYN Thor).
+        if (g.named.size() < id) g.named.resize(size_t(id));
+        g.named[size_t(id - 1)]++;
         for (const auto& name : image.names)
             if (auto entry = g.byFetch.find(name);
                 entry != g.byFetch.end() && (entry->second & kImageBits) == id)
+            {
                 g.byFetch.erase(entry);
+                if (State::RecentFetch& recent = g.recentFetches[RecentFetchOf(name)]; recent.key == name)
+                    recent = {};
+            }
         if (auto entry = g.byContent.find(image.content);
             entry != g.byContent.end() && entry->second == id)
             g.byContent.erase(entry);
@@ -2091,21 +2300,19 @@ void vk::textures::SetBudget(uint64_t bytes)
 
 void vk::textures::MemoryWritten(uint32_t physicalAddress, uint32_t size)
 {
-    // A linear walk: a few thousand images, a couple of copies a frame.
-    auto overlaps = [&](uint32_t address, size_t bytes) {
-        return bytes && address < physicalAddress + size && address + bytes > physicalAddress;
-    };
     g.epoch++;
-    for (Image& image : g.images)
-    {
-        if (!image.image || image.borrowed) continue;
-        if (!overlaps(image.address, image.sourceBytes) &&
-            !overlaps(image.mipAddress, image.mipBytes))
-            continue;
+    VerifySpans();
+    const uint32_t end = physicalAddress + size;
+    uint64_t touched = 0;
+    EachTouching(physicalAddress, end, [&](size_t i) {
+        Image& image = g.images[i];
         image.checkedFrame = ~uint64_t(0);
         image.signPeriod = 1;
         g.invalidatedByWrites++;
-    }
+        touched++;
+        return false;
+    });
+    VerifyWalk(physicalAddress, end, touched, false);
 }
 
 namespace
@@ -2141,6 +2348,7 @@ namespace
         g.liveBytes -= image.bytes;
         g.doomed.push_back(std::move(image));
         image = Image{};
+        NoteSpan(id);
         g.freeIds.push_back(id);
     }
 
@@ -2315,6 +2523,7 @@ void vk::textures::BeginUploads(uint32_t index)
         {
             FreeStaging(slot.staging);
             if (!MakeStaging(slot.staging, size)) slot.staging = StagingBuffer{};
+            g.stagingPeak = std::max(g.stagingPeak, slot.staging.size);
         }
     }
     vkResetCommandPool(g.device, slot.pool, 0);
@@ -2382,11 +2591,11 @@ namespace
     // in before the one multiply.
     size_t RecentFetchOf(const std::array<uint32_t, 6>& key)
     {
-        static_assert(State::kRecentFetches == size_t(1) << 10, "the index is the hash's top ten bits");
+        static_assert(State::kRecentFetches == size_t(1) << 12, "the index is the hash's top twelve bits");
         uint64_t words[3];
         std::memcpy(words, key.data(), sizeof words);
         const uint64_t mixed = words[0] ^ std::rotl(words[1], 23) ^ std::rotl(words[2], 47);
-        return size_t((mixed * 0x9E3779B97F4A7C15ull) >> 54);
+        return size_t((mixed * 0x9E3779B97F4A7C15ull) >> 52);
     }
 }
 
@@ -2443,6 +2652,7 @@ namespace
             image.content = content;
             image.address = extents.baseAddress;
             image.mipAddress = mipBytes ? extents.mipAddress : 0;
+            NoteSpan(id);
             std::memcpy(image.fetchWords, fetch.d, sizeof image.fetchWords);
             // It shows this memory as it was signed under this watch; the
             // boxes of its pages are another place's.
@@ -2481,14 +2691,7 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
     if (known)
     {
         const uint64_t named = recent.id;
-        if (Image* image = Find(named))
-        {
-            if (image->frame != gpu::replace::kStill && image->lastBound != g.frame)
-                Animate(*image);
-            image->lastBound = g.frame;
-            image->boundSegment = g.segment;
-        }
-        RefreshIfChanged(named & kImageBits);
+        Rebind(named);
         return named;
     }
 
@@ -2582,6 +2785,7 @@ uint64_t vk::textures::Upload(const gpu::TextureFetch& fetch, const char** error
         uploaded->address = baseBytes ? extents.baseAddress : 0;
         uploaded->mipAddress = mipBytes ? extents.mipAddress : 0;
         uploaded->mipBytes = mipBytes;
+        NoteSpan(id);
         uploaded->xenosFormat = fetch.Format();
         uploaded->watchStamp = watchStamp;
         std::memcpy(uploaded->fetchWords, fetch.d, sizeof uploaded->fetchWords);
@@ -2688,6 +2892,23 @@ namespace
 
 uint64_t vk::textures::Epoch() { return g.epoch; }
 
+uint32_t vk::textures::NameOf(uint64_t id)
+{
+    id &= kImageBits;
+    return id && id <= g.named.size() ? g.named[size_t(id - 1)] : 0;
+}
+
+void vk::textures::Rebind(uint64_t named)
+{
+    if (Image* image = Find(named))
+    {
+        if (image->frame != gpu::replace::kStill && image->lastBound != g.frame) Animate(*image);
+        image->lastBound = g.frame;
+        image->boundSegment = g.segment;
+    }
+    RefreshIfChanged(named & kImageBits);
+}
+
 uint32_t vk::textures::Version(uint64_t id)
 {
     const Image* image = Find(id);
@@ -2702,16 +2923,11 @@ void vk::textures::TakeLateRestages(std::vector<uint64_t>& ids)
 
 bool vk::textures::BoundInThisSegment(uint32_t physical, uint32_t size)
 {
-    // A linear walk, as MemoryWritten's: a few thousand images, a few copies a frame.
-    auto overlaps = [&](uint32_t address, size_t bytes) {
-        return bytes && address < physical + size && address + bytes > physical;
-    };
-    for (const Image& image : g.images)
-        if (image.image && !image.borrowed && image.boundSegment == g.segment &&
-            (overlaps(image.address, image.sourceBytes) ||
-             overlaps(image.mipAddress, image.mipBytes)))
-            return true;
-    return false;
+    VerifySpans();
+    const uint32_t end = physical + size;
+    const bool bound = EachTouching(physical, end, [](size_t i) { return g.images[i].boundSegment == g.segment; });
+    VerifyWalk(physical, end, bound ? 1 : 0, true);
+    return bound;
 }
 
 void* vk::textures::EndSegment()
@@ -2870,6 +3086,309 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
     return true;
 }
 
+namespace
+{
+    namespace ahead = vk::textures::ahead;
+
+    // MW2_TEXTURES_AHEAD=0|1 (textures_ahead.h). Unset: on on a phone,
+    // where a level's first frames were measured, and off elsewhere.
+    bool AheadOn()
+    {
+        static const bool on = [] {
+            if (env::Text("MW2_TEXTURES_AHEAD")) return env::Flag("MW2_TEXTURES_AHEAD");
+#if defined(MW2_ANDROID) || defined(__ANDROID__)
+            return true;
+#else
+            return false;
+#endif
+        }();
+        return on;
+    }
+
+    // Of each frame of a load, the uploads ahead take this long at most and
+    // half the slot's staging buffer: the loading screen's own frame is a
+    // few draws, and an upload that overflows the buffer is a buffer made
+    // for it.
+    constexpr auto kAheadEachFrame = std::chrono::milliseconds(4);
+    // Entries looked at a frame, a few words of each: the list of 8,192 at
+    // most is gone through in sixteen frames.
+    constexpr size_t kLooksEachFrame = 512;
+    // An entry whose words are its own and whose bytes are not -- a texture
+    // the loader is part way through -- is signed again this many frames on.
+    constexpr uint64_t kSignAgainFrames = 30;
+    constexpr uint64_t kNotAgain = ~uint64_t(0);
+
+    struct Ahead
+    {
+        bool read = false;                // the list's file has been read, or found missing
+        std::vector<ahead::Entry> list;
+        // The frame from which each entry is looked at; kNotAgain in this
+        // load once it is uploaded, held already or not to be had.
+        std::vector<uint64_t> due;
+        size_t next = 0;                  // the entry looked at next
+        ahead::Course course;
+        uint64_t windowFrom = 0;          // the frame the window opened at
+        uint64_t ranAt = ~uint64_t(0);    // the frame UploadAhead last ran in
+        // The load's, said as its window opens.
+        uint64_t uploaded = 0, bytes = 0, nanos = 0, held = 0, refused = 0, signedOther = 0;
+        bool full = false;                // stopped at the budget
+        std::chrono::steady_clock::time_point lastUpload{};
+        // The run's, for the report.
+        uint64_t loads = 0, runUploaded = 0, runBytes = 0, kept = 0;
+    };
+    Ahead g_ahead;
+
+    // In the app's own cache folder, a file for each executable: the
+    // campaign's and the multiplayer's are one app's. Elsewhere, where it
+    // is asked for, in the working directory.
+    std::string AheadPath()
+    {
+        char name[48];
+        std::snprintf(name, sizeof name, "textures-ahead-%08X.bin", unsigned(T_ENTRY_POINT));
+#ifdef MW2_ANDROID
+        const std::string& cache = android::GetPaths().cache;
+        return cache.empty() ? std::string() : cache + "/" + name;
+#else
+        return name;
+#endif
+    }
+
+    void ReadAheadList()
+    {
+        Ahead& a = g_ahead;
+        a.read = true;
+        const std::string path = AheadPath();
+        std::vector<uint8_t> bytes;
+        if (std::FILE* file = path.empty() ? nullptr : std::fopen(path.c_str(), "rb"))
+        {
+            uint8_t chunk[16384];
+            for (size_t got; (got = std::fread(chunk, 1, sizeof chunk, file)) > 0;)
+                bytes.insert(bytes.end(), chunk, chunk + got);
+            std::fclose(file);
+        }
+        if (bytes.empty())
+        {
+            LOGI("textures: no list of textures to upload ahead yet (%s)", path.c_str());
+            return;
+        }
+        if (!ahead::Read(bytes.data(), bytes.size(), T_ENTRY_POINT, a.list))
+        {
+            LOGW("textures: %s is not a list of textures to upload ahead for this executable: the next"
+                 " load makes one", path.c_str());
+            return;
+        }
+        a.due.assign(a.list.size(), 0);
+        LOGI("textures: %zu textures to upload ahead, each once its memory holds its bytes (%s)",
+             a.list.size(), path.c_str());
+    }
+
+    // Off the renderer's thread: half a megabyte at most, and the storage
+    // takes its time. A run that ends first leaves the list it had.
+    void KeepAheadList(const std::vector<ahead::Entry>& list)
+    {
+        const std::string path = AheadPath();
+        if (path.empty()) return;
+        g_ahead.kept++;
+        std::thread([path, bytes = ahead::Write(T_ENTRY_POINT, list)] {
+            const std::string written = path + ".tmp";
+            std::FILE* file = std::fopen(written.c_str(), "wb");
+            if (!file)
+            {
+                LOGW("textures: could not write %s", written.c_str());
+                return;
+            }
+            const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+            if (std::fclose(file) != 0 || !ok)
+            {
+                std::remove(written.c_str());
+                LOGW("textures: could not write %s", written.c_str());
+                return;
+            }
+            std::error_code error;
+            if (!file_commit::Replace(written, path, error))
+                LOGW("textures: could not keep the list of textures to upload ahead: %s", error.message().c_str());
+        }).detach();
+    }
+
+    // What an entry's memory holds now: nothing that could be it (no
+    // memory there, ranges of other sizes), not yet its words, its words
+    // and other bytes, or its bytes.
+    enum class Holds { Never, NotYet, Other, Its };
+    Holds Look(const ahead::Entry& entry, const gpu::TextureFetch& fetch)
+    {
+        if (!fetch.IsTexture() || (!entry.baseBytes && !entry.mipBytes)) return Holds::Never;
+        const gpu::TextureExtents extents = gpu::ExtentsOf(fetch);
+        const uint8_t* base = HostAddress(extents.baseAddress);
+        const uint8_t* mips = HostAddress(extents.mipAddress);
+        // The ranges Upload reads and signs of this constant.
+        if ((base ? extents.baseBytes : 0) != entry.baseBytes) return Holds::Never;
+        if (entry.mipBytes && (!mips || extents.mipBytes != entry.mipBytes)) return Holds::Never;
+        for (uint32_t i = 0; i < ahead::kSamples; i++)
+        {
+            bool mip = false;
+            uint32_t offset = 0;
+            if (!ahead::SampleAt(i, entry.baseBytes, entry.mipBytes, mip, offset)) continue;
+            uint64_t word;
+            std::memcpy(&word, (mip ? mips : base) + offset, sizeof word);
+            if (word != entry.samples[i]) return Holds::NotYet;
+        }
+        return SignSource(extents.baseAddress, entry.baseBytes, extents.mipAddress, entry.mipBytes) ==
+                       entry.signature
+                   ? Holds::Its
+                   : Holds::Other;
+    }
+
+    void OpenAheadWindow()
+    {
+        Ahead& a = g_ahead;
+        // NewFrame has moved the count on: the frame that drew the world is
+        // the one before.
+        a.windowFrom = g.frame ? g.frame - 1 : 0;
+        a.loads++;
+        if (a.uploaded || a.held || a.refused)
+            LOGI("textures: %llu uploaded ahead during the load (%llu MB, %.0f ms of the renderer's thread), the"
+                 " last %.0f ms before the first frame that drew the world; %llu were held already, %llu refused%s;"
+                 " of a list of %zu",
+                 (unsigned long long)a.uploaded, (unsigned long long)(a.bytes >> 20), double(a.nanos) / 1e6,
+                 a.uploaded ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                         a.lastUpload).count()
+                            : 0.0,
+                 (unsigned long long)a.held, (unsigned long long)a.refused,
+                 a.full ? "; stopped at three quarters of the budget" : "", a.list.size());
+        a.runUploaded += a.uploaded;
+        a.runBytes += a.bytes;
+        a.uploaded = a.bytes = a.nanos = a.held = a.refused = a.signedOther = 0;
+        a.full = false;
+    }
+
+    // What the window's frames bound, as entries, merged into the list and
+    // kept for the next load: each image that is the cache's own, read from
+    // a fetch constant's memory, bound since the window opened, and whose
+    // memory the watch says nobody has written since it was signed -- so its
+    // signature and the words read now are of the bytes the image holds.
+    // One the title rewrites, or that came up empty, would never match.
+    void CloseAheadWindow()
+    {
+        Ahead& a = g_ahead;
+        if (!gpu::watch::Enabled()) return;
+        if (!a.read) ReadAheadList();
+        std::vector<ahead::Entry> fresh;
+        uint64_t textures = 0, bytes = 0;
+        for (const Image& image : g.images)
+        {
+            if (!image.image || image.borrowed || image.orphaned || image.rewritten || image.fromAnEmptyBlock ||
+                image.restageDue || (!image.sourceBytes && !image.mipBytes) || image.lastBound < a.windowFrom ||
+                !Unchanged(image))
+                continue;
+            const uint8_t* base = HostAddress(image.address);
+            const uint8_t* mips = HostAddress(image.mipAddress);
+            ahead::Entry entry{};
+            entry.baseBytes = uint32_t(image.sourceBytes);
+            entry.mipBytes = uint32_t(image.mipBytes);
+            entry.signature = image.signature;
+            bool readable = true;
+            for (uint32_t i = 0; i < ahead::kSamples && readable; i++)
+            {
+                bool mip = false;
+                uint32_t offset = 0;
+                if (!ahead::SampleAt(i, entry.baseBytes, entry.mipBytes, mip, offset)) continue;
+                const uint8_t* from = mip ? mips : base;
+                if (from) std::memcpy(&entry.samples[i], from + offset, sizeof entry.samples[i]);
+                else readable = false;
+            }
+            if (!readable) continue;
+            textures++;
+            bytes += image.bytes;
+            for (const std::array<uint32_t, 6>& name : image.names)
+            {
+                std::memcpy(entry.fetch, name.data(), sizeof entry.fetch);
+                fresh.push_back(entry);
+            }
+        }
+        a.list = ahead::Merge(fresh, a.list);
+        a.due.assign(a.list.size(), 0);
+        a.next = 0;
+        LOGI("textures: the first %u frames after the load bound %llu textures (%llu MB) under %zu fetch"
+             " constants; the list for the next load has %zu", ahead::kWindowFrames,
+             (unsigned long long)textures, (unsigned long long)(bytes >> 20), fresh.size(), a.list.size());
+        if (!fresh.empty()) KeepAheadList(a.list);
+    }
+}
+
+void vk::textures::FrameDrew(bool world)
+{
+    if (!AheadOn() || !g.device) return;
+    switch (g_ahead.course.Frame(world))
+    {
+    case ahead::Course::Step::Open: OpenAheadWindow(); break;
+    case ahead::Course::Step::Close: CloseAheadWindow(); break;
+    case ahead::Course::Step::None: break;
+    }
+}
+
+void vk::textures::UploadAhead()
+{
+    Ahead& a = g_ahead;
+    if (!AheadOn() || !g.device || !g.open || !a.course.Loading() || a.ranAt == g.frame) return;
+    a.ranAt = g.frame;
+    if (!a.read) ReadAheadList();
+    const size_t count = a.list.size();
+    if (!count || a.full) return;
+    const auto started = std::chrono::steady_clock::now();
+    const UploadSlot& slot = *g.open;
+    for (size_t looked = 0, most = std::min(count, kLooksEachFrame); looked < most; looked++)
+    {
+        const size_t i = a.next;
+        a.next = (a.next + 1) % count;
+        if (a.due[i] > g.frame) continue;
+        const ahead::Entry& entry = a.list[i];
+        std::array<uint32_t, 6> key{};
+        std::memcpy(key.data(), entry.fetch, sizeof entry.fetch);
+        if (g.byFetch.count(key))
+        {
+            a.due[i] = kNotAgain;
+            a.held++;
+            continue;
+        }
+        if (std::chrono::steady_clock::now() - started >= kAheadEachFrame ||
+            (slot.staging.buffer && slot.used * 2 >= slot.staging.size))
+            break;
+        // Room for what play then brings: the images an upload ahead makes
+        // are idle until play binds them, and past the budget the oldest
+        // idle ones go.
+        if (g.liveBytes >= g.budget / 4 * 3)
+        {
+            a.full = true;
+            break;
+        }
+        gpu::TextureFetch fetch;
+        std::memcpy(fetch.d, entry.fetch, sizeof fetch.d);
+        const Holds holds = Look(entry, fetch);
+        if (holds == Holds::Never) a.due[i] = kNotAgain;
+        if (holds == Holds::Other)
+        {
+            a.due[i] = g.frame + kSignAgainFrames;
+            a.signedOther++;
+        }
+        if (holds != Holds::Its) continue;
+        a.due[i] = kNotAgain;
+        const auto from = std::chrono::steady_clock::now();
+        const uint64_t before = g.uploadedBytes;
+        const char* error = nullptr;
+        if (Upload(fetch, &error) == kNone)
+        {
+            // Left to the draw, as if nothing had been tried.
+            g.byFetch.erase(key);
+            a.refused++;
+            continue;
+        }
+        a.lastUpload = std::chrono::steady_clock::now();
+        a.uploaded++;
+        a.bytes += g.uploadedBytes - before;
+        a.nanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(a.lastUpload - from).count());
+    }
+}
+
 void vk::textures::Report()
 {
     if constexpr (!diag::kOn) return;
@@ -2878,6 +3397,8 @@ void vk::textures::Report()
          " a fallback because the shader declares another kind",
          g.uploads, (unsigned long long)(g.uploadedBytes / 1024), g.failures,
          (unsigned long long)g.descriptorsWritten, (unsigned long long)g.kindMismatches);
+    LOGI("textures: %zu image slots at most in use of %u (the highest id), %llu textures refused because the set was full",
+         g.peakSlots, vk::pipeline::ImageCount(), (unsigned long long)g.slotRefusals);
     for (const auto& [reason, count] : g.failureReasons)
         LOGI("textures:   %6u  %s", count, reason.c_str());
     if (g.linearisedRefused)
@@ -2885,9 +3406,15 @@ void vk::textures::Report()
              (unsigned long long)g.linearisedRefused);
     if (g.uploadsBatched || g.uploadsAlone)
         LOGI("textures: %llu uploads went ahead of the submission that needed them, %llu were"
-             " submitted on their own; %llu overflowed their slot's staging",
+             " submitted on their own; %llu overflowed their slot's staging, and a slot's staging"
+             " buffer was made %llu MB at the most",
              (unsigned long long)g.uploadsBatched, (unsigned long long)g.uploadsAlone,
-             (unsigned long long)g.stagingOverflows);
+             (unsigned long long)g.stagingOverflows, (unsigned long long)(g.stagingPeak >> 20));
+    if (const Ahead& a = g_ahead; a.loads || a.kept || a.uploaded)
+        LOGI("textures: %llu uploaded ahead over %llu loads (%llu MB) from the list of what the first frames"
+             " after a load bound, which was kept %llu times",
+             (unsigned long long)(a.runUploaded + a.uploaded), (unsigned long long)a.loads,
+             (unsigned long long)((a.runBytes + a.bytes) >> 20), (unsigned long long)a.kept);
     if (g.resigned)
         LOGI("textures: %llu signings (%.1f ms in all), %llu re-staged because the guest had"
              " rewritten them, %llu signed early because the image pool copied onto them",

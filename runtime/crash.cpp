@@ -11,6 +11,8 @@
 #include "platform.h"
 #include "report.h"
 #include "gpu/internal.h"
+#include "gpu/batch_watch.h"
+#include "stack_dump_level.h"
 #include "gpu/gpu.h"
 #include <ppc_config.h>
 #include <csignal>
@@ -89,19 +91,21 @@ namespace
     std::deque<std::string> g_names;
     thread_local const char* t_name = nullptr;
     std::atomic<bool> g_dumping{ false };
+    // The level the threads poked by DumpOtherThreads write their stacks at.
+    std::atomic<char> g_dumpLevel{ 'E' };
 
-    void DumpBacktrace(const char* why)
+    void DumpBacktrace(const char* why, char level = 'E')
     {
 #if defined(__ANDROID__)
         // The same walk, through the unwinder bionic ships (platform.cpp).
-        platform::PrintBacktrace(why);
+        platform::PrintBacktrace(why, level);
 #else
         void* frames[64];
         int n = backtrace(frames, 64);
-        std::fprintf(stderr, "\n[E] ---- %s (%d frames) ----\n", why, n);
+        std::fprintf(stderr, "\n[%c] ---- %s (%d frames) ----\n", level, why, n);
         std::fflush(stderr);
         backtrace_symbols_fd(frames, n, 2);
-        std::fprintf(stderr, "[E] --------------------------------\n");
+        std::fprintf(stderr, "[%c] --------------------------------\n", level);
         std::fflush(stderr);
 #endif
     }
@@ -175,14 +179,23 @@ namespace
     struct sigaction g_before[std::size(kFatal)];
 #endif
 
-    void EndOfFault(int sig, siginfo_t* info, void* uctx, bool sent)
+    // How far this thread's report of a fault has got: 0 not reporting, 1
+    // writing the header and the backtraces, 2 in crash::OnFault (the
+    // end-of-run reports). The report allocates (stdio, std::string, what
+    // crash::OnFault prints), so it can fault itself, and a fault taken
+    // inside it comes back to these handlers on the same thread. Without
+    // this, a player's log (C0127) was 76 KB of one report repeated: a heap
+    // scudo found broken made malloc abort() inside the report, bionic's
+    // abort() unblocks SIGABRT and raises it on the calling thread, the
+    // handler began the report again, the same malloc aborted again, and the
+    // fault that began it was in none of the copies.
+    thread_local int t_reporting = 0;
+
+    // The end of a fatal signal on this thread: the system's handler, which
+    // writes the tombstone and ends the process (signal_forward.h).
+    void HandOnToSystem(int sig, siginfo_t* info, void* uctx, bool sent)
     {
-        crash::OnFault();
 #ifdef MW2_ANDROID
-        static std::atomic<bool> ending{ false };
-        if (ending.exchange(true)) for (;;) pause();
-        // The report went through a pipe another thread reads into the log.
-        android::SettleStandardStreams();
         for (size_t i = 0; i < std::size(kFatal); i++)
             if (kFatal[i] == sig) signal_forward::End(g_before[i], sig, info, uctx, sent);
 #else
@@ -191,12 +204,53 @@ namespace
 #endif
     }
 
+    void EndOfFault(int sig, siginfo_t* info, void* uctx, bool sent)
+    {
+        t_reporting = 2;
+        // MW2_DEBUG_CRASH_IN_REPORT=1: abort() inside the report, on purpose,
+        // to see that a fault in the report is the end of it (docs/switches.md).
+        if (const char* in = std::getenv("MW2_DEBUG_CRASH_IN_REPORT"); in && *in == '1') std::abort();
+        crash::OnFault();
+#ifdef MW2_ANDROID
+        static std::atomic<bool> ending{ false };
+        if (ending.exchange(true)) for (;;) pause();
+        // The report went through a pipe another thread reads into the log.
+        android::SettleStandardStreams();
+#endif
+        HandOnToSystem(sig, info, uctx, sent);
+    }
+
+    // A fault taken by a thread that is already reporting one (t_reporting).
+    // Written with write(): nothing here may allocate.
+    void FaultInReport(int sig, siginfo_t* info, void* uctx, bool sent)
+    {
+        if (t_reporting == 1)
+        {
+            // The dump itself failed: what it wrote is in the log, the rest of
+            // it is dropped, and the end-of-run reports are tried once.
+            static const char dump[] =
+                "\n[E] ---- a second fault while this report was being written: the rest of it is dropped ----\n";
+            (void)!::write(STDERR_FILENO, dump, sizeof dump - 1);
+            EndOfFault(sig, info, uctx, sent);
+            return;
+        }
+        static const char reports[] =
+            "\n[E] ---- a second fault inside the end-of-run reports: no more is written, the system's report follows ----\n";
+        (void)!::write(STDERR_FILENO, reports, sizeof reports - 1);
+#ifdef MW2_ANDROID
+        android::SettleStandardStreams();
+#endif
+        HandOnToSystem(sig, info, uctx, sent);
+    }
+
 #ifdef MW2_ANDROID
     // abort() and a system call the device's policy refuses: a driver that
     // gives up, an uncaught C++ exception, a fortified libc call. Neither is
     // a fault at an address, so the report is the thread's stack.
     void SentSignalHandler(int sig, siginfo_t* info, void* uctx)
     {
+        if (t_reporting) { FaultInReport(sig, info, uctx, true); return; }
+        t_reporting = 1;
         std::fprintf(stderr, "\n[E] ---- the process is ending on %s ----\n",
                      sig == SIGABRT ? "SIGABRT: abort() was called (a failed assertion, an uncaught"
                                       " exception, or a driver giving up)"
@@ -229,6 +283,8 @@ namespace
         // A thread's stack being written when the unwinder faulted: the walk
         // ends there and the run goes on (unwind_guard.h, case C0062).
         if (sig == SIGILL || sig == SIGSEGV || sig == SIGBUS) unwind_guard::Leave();
+        if (t_reporting) { FaultInReport(sig, info, uctx, false); return; }
+        t_reporting = 1;
 
         uint8_t* base = guest::Base();
         void* addr = info->si_addr;
@@ -403,15 +459,18 @@ namespace
         }
     }
 
-    // Runs on each guest thread when the watchdog pokes it.
+    // Runs on each guest thread when the watchdog pokes it. The level is the
+    // dump's (stack_dump_level.h): set by whoever pokes, before the poke.
     void ThreadDumpHandler(int)
     {
-        DumpBacktrace("thread stack");
+        DumpBacktrace("thread stack", g_dumpLevel.load(std::memory_order_acquire));
         g_dumping.store(false, std::memory_order_release);
     }
 
-    void DumpOtherThreads()
+    void DumpOtherThreads(crash::DumpKind kind = crash::DumpKind::Hang)
     {
+        const char level = crash::DumpLevel(kind);
+        g_dumpLevel.store(level, std::memory_order_release);
         std::vector<ThreadEntry> threads;
         {
             std::lock_guard g(g_threadsLock);
@@ -421,7 +480,7 @@ namespace
         for (const auto& t : threads)
         {
             if (pthread_equal(t.handle, self)) continue;
-            std::fprintf(stderr, "\n[E] ==== %s ====\n", t.name);
+            std::fprintf(stderr, "\n[%c] ==== %s ====\n", level, t.name);
             std::fflush(stderr);
             // On Android only where the diagnostics are built: a stack is
             // written from a signal handler, which a release does not risk.
@@ -435,12 +494,15 @@ namespace
         }
     }
 
-    // SIGUSR2: every thread's stack, and the run goes on -- sent a few times
-    // over a hang, it tells a thread that is stuck from one that is looping.
+    // SIGUSR2: every thread's stack, and the run goes on -- sent by the stall
+    // watch (stutters.cpp) and a few times over a hang by whoever debugs one,
+    // it tells a thread that is stuck from one that is looping. At [I], not
+    // [E]: it is not a fault, and a first visit's slow pipelines raise it
+    // (stack_dump_level.h).
     void SampleHandler(int)
     {
-        DumpBacktrace("sampled, this thread is here");
-        DumpOtherThreads();
+        DumpBacktrace("sampled, this thread is here", crash::DumpLevel(crash::DumpKind::Sample));
+        DumpOtherThreads(crash::DumpKind::Sample);
     }
 
     void AlarmHandler(int)
@@ -505,38 +567,41 @@ namespace
                 }
             }
 
-            if (batch.inBatch && batch.elapsedMs >= 4000)
+            // A batch seconds long: a hang, unless what it took the time for
+            // is a level's pipelines (gpu/batch_watch.h).
+            const char* drawStage = gpu::detail::CurrentDrawStage();
+            const bool atPipeline = drawStage && std::strstr(drawStage, "Draw_EnsurePipeline") != nullptr;
+            const uint32_t sec = uint32_t(batch.elapsedMs / 1000);
+            const auto verdict = !batch.inBatch ? gpu::batch_watch::Verdict::Fine
+                                                : gpu::batch_watch::Judge(batch.elapsedMs, batch.pipelineMs, atPipeline);
+            if (verdict == gpu::batch_watch::Verdict::Pipelines)
             {
-                const char* drawStage = gpu::detail::CurrentDrawStage();
-                const bool isCompiling = drawStage && std::strstr(drawStage, "Draw_EnsurePipeline") != nullptr;
-                uint32_t sec = uint32_t(batch.elapsedMs / 1000);
-                if (isCompiling)
-                {
-                    if (sec != lastLoggedSec && sec % 5 == 0)
-                    {
-                        lastLoggedSec = sec;
-                        auto opcode = gpu::detail::CurrentOpcodeStatus();
-                        std::fprintf(stderr, "[I] Shader compilation in progress (%llu ms): stage=%s, vHash=%016llX, pHash=%016llX\n",
-                                     (unsigned long long)batch.elapsedMs, drawStage,
-                                     (unsigned long long)opcode.lastVertexHash, (unsigned long long)opcode.lastPixelHash);
-                        std::fflush(stderr);
-                    }
-                }
-                else if (sec != lastLoggedSec && (sec % 3 == 0 || sec == 4))
+                if (sec != lastLoggedSec && sec % 5 == 0)
                 {
                     lastLoggedSec = sec;
                     auto opcode = gpu::detail::CurrentOpcodeStatus();
-                    std::fprintf(stderr, "\n[E] ==================================================\n");
-                    std::fprintf(stderr, "[E] HANG DETECTED: GPU ring batch running for %llu ms!\n", (unsigned long long)batch.elapsedMs);
-                    std::fprintf(stderr, "[E]   Batch stats: available=%u, readIndex=%u, wptr=%u\n", batch.available, batch.readIndex, batch.wptr);
-                    std::fprintf(stderr, "[E]   Current opcode: %u (%s), depth=%u, batchWork=%llu\n", opcode.opcode, opcode.name ? opcode.name : "?", opcode.depth, (unsigned long long)opcode.batchWork);
-                    std::fprintf(stderr, "[E]   Draw stage: %s, last vHash=%016llX, pHash=%016llX\n", drawStage ? drawStage : "none", (unsigned long long)opcode.lastVertexHash, (unsigned long long)opcode.lastPixelHash);
-                    std::fprintf(stderr, "[E] ==================================================\n");
+                    std::fprintf(stderr, "[I] Pipelines being built: this ring batch has run %llu ms, %llu ms of it stood still for %llu pipelines (stage=%s, vHash=%016llX, pHash=%016llX)\n",
+                                 (unsigned long long)batch.elapsedMs, (unsigned long long)batch.pipelineMs,
+                                 (unsigned long long)batch.pipelines, drawStage ? drawStage : "none",
+                                 (unsigned long long)opcode.lastVertexHash, (unsigned long long)opcode.lastPixelHash);
                     std::fflush(stderr);
-
-                    kernel::ReportWaits();
-                    crash::DumpAllThreads("GPU ring batch hang");
                 }
+            }
+            else if (verdict == gpu::batch_watch::Verdict::Hang && sec != lastLoggedSec && (sec % 3 == 0 || sec == 4))
+            {
+                lastLoggedSec = sec;
+                auto opcode = gpu::detail::CurrentOpcodeStatus();
+                std::fprintf(stderr, "\n[E] ==================================================\n");
+                std::fprintf(stderr, "[E] HANG DETECTED: GPU ring batch running for %llu ms!\n", (unsigned long long)batch.elapsedMs);
+                std::fprintf(stderr, "[E]   Batch stats: available=%u, readIndex=%u, wptr=%u\n", batch.available, batch.readIndex, batch.wptr);
+                std::fprintf(stderr, "[E]   Current opcode: %u (%s), depth=%u, batchWork=%llu\n", opcode.opcode, opcode.name ? opcode.name : "?", opcode.depth, (unsigned long long)opcode.batchWork);
+                std::fprintf(stderr, "[E]   Draw stage: %s, last vHash=%016llX, pHash=%016llX\n", drawStage ? drawStage : "none", (unsigned long long)opcode.lastVertexHash, (unsigned long long)opcode.lastPixelHash);
+                std::fprintf(stderr, "[E]   Stood still for pipelines: %llu ms of that, for %llu\n", (unsigned long long)batch.pipelineMs, (unsigned long long)batch.pipelines);
+                std::fprintf(stderr, "[E] ==================================================\n");
+                std::fflush(stderr);
+
+                kernel::ReportWaits();
+                crash::DumpAllThreads("GPU ring batch hang");
             }
         }
     }

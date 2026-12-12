@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s eksik: konsolundan yeniden kopyala.</string>
     <string name="dlc_check_other_game">%1$s bu oyuna değil, başka bir oyuna (%2$s) ait.</string>
     <string name="dlc_check_other_kind">%1$s bu oyunun bir harita paketi ya da oyun güncellemesi değil.</string>
+    <string name="dlc_check_wrong_update">%1$s, %2$d numaralı oyun güncellemesi, ama bu uygulama %3$d numaralı oyun güncellemesine ihtiyaç duyuyor (adı %4$s olan dosya).</string>
+    <string name="dlc_check_unneeded_update">%1$s bir oyun güncellemesi. Bu oyunun hiçbirine ihtiyacı yok: diski olduğu gibi kullanır, güncellemeyi dışarıda bırak.</string>
     <string name="dlc_check_not_a_package">%1$s bir konsol sabit diskinden alınmış bir paket değil.</string>
     <string name="dlc_check_twice">%1$s iki kez var; yeni olan kullanılıyor.</string>
+    <string name="dlc_unusable">%1$s listede var ama kullanılamadı: %2$s. Konsolundan yeniden kopyala.</string>
+    <string name="dlc_unusable_table">dosya tablosu okunamıyor</string>
+    <string name="dlc_unusable_file">%1$s paketin sonunun ötesine uzanıyor</string>
     <string name="aw_install_disc_needed">Oyun diski hazır. Şimdi ikinci diskin, yani kurulum diskinin görüntüsünü seç: oyunun onun dosyalarına da ihtiyacı var.</string>
     <string name="aw_game_disc_needed">Kurulum diski hazır. Şimdi oyun diskinin görüntüsünü seç.</string>
     <string name="install_failed">Kurulum tamamlanamadı:\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">Bir hazır ayarın her bir ayarı tek tek: çözünürlük, kare hızı sınırı, güneş gölgeleri, çizim çarpanı, dinamik çözünürlük ve grafik sürücüsü. Birini değiştirince hazır ayar Özel olur.</string>
     <string name="section_advanced">Gelişmiş grafikler</string>
     <string name="advanced_intro">Çözünürlük, kare hızı sınırı ve güneş gölgeleri oynarken oyunun kendi menüsünden de değiştirilebilir ve hemen etkili olur. Çizim çarpanı, dinamik çözünürlük ve grafik sürücüsü oyun bir sonraki açılışında etkili olur.</string>
+    <string name="advanced_intro_mali">Kare hızı sınırı ve güneş gölgeleri oynarken oyunun kendi menüsünden de değiştirilebilir ve hemen etkili olur. Çözünürlük ölçeği (bu çipte 3D sahnenin boyutunu belirler), çizim çarpanı, dinamik çözünürlük ve grafik sürücüsü oyun bir sonraki açılışında etkili olur.</string>
     <string name="advanced_back">Grafiklere dön</string>
     <string name="resolution">Çözünürlük ölçeği: %%%1$d</string>
     <string name="resolution_hint">Görüntünün, ekran piksellerinin ne kadarıyla oluşturulduğu; ekran onu büyütür. Bu değer 60 ile 75% iken görüntü konsolun kendi görüntüsüne yakındır.</string>
+    <string name="resolution_mali">Çözünürlük ölçeği (3D sahne): %%%1$d</string>
+    <string name="resolution_hint_mali">Bu grafik çipinde (Mali) bu ayar, görüntünün tamamını değil 3D sahnenin boyutunu belirler: sahnenin çizildiği en büyük genişlik. Kaydırıcıyı oynatmadığın sürece sahne eskisi gibi çizilir: tam boyutta, yalnızca grafik çipi geciktiğinde küçülerek. Daha düşük değerler sahneyi daha küçük başlatır, en düşük 35%. Menüler ve HUD net kalır. Oyunun yeniden başlatılması gerekir.</string>
     <string name="render_scale">Render çarpanı: %1$dx</string>
     <string name="render_scale_hint">Her şeyi konsoldakinden iki ya da üç kat daha geniş ve uzun çizer; kenarlar daha keskin olur ama grafik çipinin yükü iki ila dört katına çıkar. Oyunun yeniden başlatılması gerekir.</string>
     <string name="scene">Dinamik çözünürlük: %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">Güneşin oluşturduğu gölgeler bir karenin beşte birini ya da daha fazlasını harcar. Otomatik, yarım dakikalık oynanışta kare hızı rahatça korunduysa onları açık tutar; Açık, daha düşük kare hızında da tutar; Kapalı hiç çizmez.</string>
     <string name="small_gpu">Küçük grafik yongası modu: %1$s</string>
     <string name="small_gpu_hint">Küçük grafik yongalı telefonlar ve el konsolları için. Oyun, menüleri ve HUD\'u dahil daha küçük bir görüntü çizer ve ekran onu büyütür: daha yumuşak ve daha hızlı. Otomatik, bir veya iki çekirdekli bir Mali yongasında açar. Oyunun bir sonraki başlatılışında geçerli olur.</string>
+    <string name="picture_shape">Görüntü oranı: %1$s</string>
+    <string name="picture_shape_hint">16:9 konsolun görüntüsüdür. 4:3 oyunun kendi 4:3 modudur: menüleri, HUD\'u ve görüş alanı 4:3 bir ekrana göre yerleşir ve görüntü yanlarda siyah bantlar arasında gösterilir (Ekranı doldur açıkken kenarlara kadar gerilir). Oyunun bir sonraki başlatılışında geçerli olur.</string>
     <string name="depth_of_field">Alan derinliği: %1$s</string>
     <string name="depth_of_field_hint">Oyunun odak dışında kalanları bulanıklaştırması; nişan alırken yakınınızdaki şeylerin bulanması gibi. Kapalı bunu kaldırır: bir sahne onu kullandığında kare başına grafik çipinden bir iki milisaniye kazanılır ve görüntü netleşir.</string>
     <string name="menu_depth_of_field">Alan derinliği</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">Telefonu çevirmek, parmağının ya da kontrolcü çubuğunun yaptığına ek olarak görüşü döndürür: yana doğru pusula iğnesi gibi, yukarı ve aşağı üst kenarı eğerek. Nişan alırken: yalnızca Nişan basılı tutulduğu sürece.</string>
     <string name="gyro_sensitivity">Jiroskop hassasiyeti: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Jiroskop: sola ve sağa bakmayı ters çevir</string>
+    <string name="invert_gyro_hint">Yalnızca jiroskobun solunu ve sağını ters çevirir; yukarıdaki iki anahtara ek olarak (onlar parmağı ve jiroskobu birlikte çevirir). Jiroskobu görüntüyü yatayda yanlış yöne döndüren bir konsol için: konsolu sağa çevirince görüntü sola gider, yukarı ve aşağı ise doğrudur; Retroid Pocket Flip 2\'de olduğu gibi. Varsayılan olarak kapalı.</string>
     <string name="gyro_missing">Bu cihazda uygulamanın okuyabileceği bir jiroskop yok.</string>
     <string name="edit_controls_where">Ekrandaki tuş takımı oyunda düzenlenir: duraklat ve “Kontrolleri düzenle”yi seç.</string>
     <string name="forget_install">Kurulu dosyaları unut</string>
@@ -408,12 +420,18 @@
     <string name="menu">Menü</string>
     <string name="resume">Devam et</string>
     <string name="edit_controls">Kontrolleri düzenle</string>
+    <string name="menu_button">Menü düğmesi</string>
+    <string name="menu_button_shown">Görünür</string>
+    <string name="menu_button_hidden">Gizli</string>
+    <string name="menu_button_hint">Kapalıyken oyunun sağ üstündeki Menü düğmesi gizlenir. Menüyü o zaman ekranda ◀◀ ve ▶ düğmelerine birlikte basarak, kontrolcüde Select ve Start\'a birlikte basarak ya da Geri ile açabilirsin.</string>
+    <string name="menu_hidden_notice">Menü gizlendi. Açmak için ◀◀ ve ▶ düğmelerine birlikte bas (kontrolcüde Select + Start) ya da Geri\'yi kullan.</string>
     <string name="edit_controls_short">Düzenle</string>
     <string name="menu_graphics">Grafik</string>
     <string name="menu_gamepad">Fiziksel kumandalar</string>
     <string name="menu_bots">Maçlarımdaki botlar</string>
     <string name="menu_bots_none">Yok</string>
     <string name="menu_resolution">Çözünürlük ölçeği</string>
+    <string name="menu_resolution_mali">Çözünürlük ölçeği (3D sahne)</string>
     <string name="menu_percent">%%%1$d</string>
     <string name="menu_sharpening">Keskinleştirme</string>
     <string name="menu_fps_limit">Kare hızı sınırı</string>
@@ -467,6 +485,9 @@
     <string name="picture_wrong_title">Görüntü bozuk mu?</string>
     <string name="picture_noise">Oyun çalışıyor ama görüntü 20 saniyedir parazit gibi görünüyor.</string>
     <string name="picture_flat">Oyun çalışıyor ama ekran bir dakikadır tek renk.</string>
+    <string name="title_stopped_title">Oyun durdu</string>
+    <string name="title_stopped_message">Oyun başlarken durdu: ekran bir dakikadır tek renk ve oyunun kendisi %1$d saniyedir ilerlemiyor. Sorun grafik sürücüsünde değil, başka bir sürücü de işe yaramaz.\n\nOyunu yeniden başlat. Yine durursa günlüğü gönder.\n\nGünlüğü paylaş, bir hata raporu için gereken her şeyi gönderir.</string>
+    <string name="title_stopped_restart">Yeniden başlat</string>
     <string name="picture_fine">Görüntü düzgün</string>
     <string name="driver_share_label">Grafik sürücüsü olarak içe aktar</string>
     <string name="import_driver_link">Bağlantıdan içe aktar</string>
@@ -482,6 +503,7 @@
     <string name="driver_testing">%1$s test ediliyor\u2026</string>
     <string name="driver_test_passed">%1$s bu telefonda testi geçti ve kullanılıyor.</string>
     <string name="driver_test_failed">Bu sürücü bu telefonda testi geçemedi ve seçilmedi:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Bu sürücünün testi bu telefonda tamamlanmadı; bu, sürücü hakkında bir şey söylemez ve sürücü seçilmedi:\n\n%1$s\n\nYeniden test et ya da yine de kullan.</string>
     <string name="driver_use_anyway">Yine de kullan</string>
     <string name="driver_status_good">Bu telefonda oyunu gösterdi</string>
     <string name="driver_status_ok">Bu telefonda testi geçti</string>
@@ -515,6 +537,12 @@
     <string name="stats_line">%1$.0f fps   %2$d MB doku   %3$d×%4$d</string>
     <string name="run_channel">Bir oyun çalışıyor</string>
     <string name="run_working">Çalışıyor. Uygulamadan çıkmak oyunu kapatmaz.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">Sen yokken duraklatıldı. Devam etmek için oyunu aç.</string>
+    <string name="run_kept_host">Sen yokken maçın diğer oyuncular için devam ediyor. %1$d dk sonra bitecek.</string>
+    <string name="run_kept_guest">Sen yokken hâlâ maçtasın. %1$d dk sonra maçtan ayrılacaksın.</string>
+    <string name="run_ended">Maç bitirildi: sen yokken yalnızca sınırlı bir süre sürdürülebilir. Devam etmek için oyunu aç.</string>
+    <string name="run_end_match">Maçı bitir</string>
     <string name="edit_pick_one">Bir kontrolü seçmek için ona dokun. Taşımak için sürükle, boyutlandırmak için iki parmakla sıkıştır.</string>
     <string name="edit_selected">%1$s — taşımak için sürükle, boyutlandırmak için iki parmakla sıkıştır</string>
     <string name="edit_selected_fixed">%1$s — taşımak için sürükle</string>
@@ -558,6 +586,7 @@
     <string name="build_name_multiplayer">çok oyunculu</string>
     <string name="build_name_update">başlık güncellemenle çok oyunculu</string>
     <string name="build_update_missing">Oyun güncellemesi artık DLC klasöründe değil: DLC ekle bölümünden yeniden ekle.</string>
+    <string name="build_update_hint">Bu uygulama %1$d numaralı oyun güncellemesine ihtiyaç duyuyor (adı %2$s olan dosya). Eklediğin buysa onu konsoldan yeniden kopyala: bozuk ya da yarım kalmış dosya da aynı şekilde başarısız olur.</string>
     <string name="build_step_prepare">Araç zinciri açılıyor: %1$d / %2$d dosya</string>
     <string name="build_step_toolchain">Araç zinciri paketi indiriliyor: %1$d / %2$d MB</string>
     <string name="build_step_recompile">%1$s yeniden derleniyor</string>
@@ -640,6 +669,8 @@
     <string name="setup_disc_incomplete">Bu %1$s, ama diskin bir kısmı eksik (çok oyunculu). Diskinin eksiksiz .iso dosyasını seç.</string>
     <string name="setup_disc_version">Bu %1$s, ama yürütülebilir dosyası %2$s sürümü ve bu uygulama %3$s sürümünü destekliyor (başka bir bölge, başka bir baskı ya da başka bir üretim). Desteklenen diskin görüntüsünü seç.</string>
     <string name="setup_disc_version_found">Bu %1$s, ama yürütülebilir dosyası %2$s sürümü ve bu uygulama bu sürümü desteklemiyor (başka bir bölge, başka bir baskı ya da başka bir üretim).</string>
+    <string name="setup_disc_version_newer">Bu %1$s, ama yürütülebilir dosyası %2$s sürümü; bu uygulamanın desteklediği %3$s sürümünden daha yeni bir derleme. Diskin daha sonraki bir basımı ya da yeniden yayımı veya içine oyun güncellemesi eklenmiş bir kalıp olabilir. Uygulama yalnızca yapıldığı %4$s yayınını, basıldığı haliyle destekler. O diskin kalıbını seç.</string>
+    <string name="setup_disc_version_older">Bu %1$s, ama yürütülebilir dosyası %2$s sürümü; bu uygulamanın desteklediği %3$s sürümünden daha eski bir derleme (erken bir basım). Uygulama yalnızca yapıldığı %4$s yayınını destekler. O diskin kalıbını seç.</string>
     <string name="setup_disc_altered">Bu %1$s, ama içindeki %2$s diskte olan dosya değil: görüntü oluşturulurken değiştirilmiş ya da bozulmuş. .iso dosyasını diskinden yeniden oluştur.</string>
     <string name="setup_disc_permission">Android artık bu uygulamanın %1$s dosyasını okumasına izin vermiyor: okuma izni geri alındı. .iso dosyasını yeniden seç.</string>
     <string name="setup_disc_unreadable">%1$s sonuna kadar okunamadı (%2$s). Dosya bozuk olabilir ya da bulunduğu kart veya sürücü arızalanmış olabilir. Yeniden seç ya da önce telefonun kendi depolamasına kopyala.</string>
@@ -660,10 +691,12 @@
     <string name="disc_check_hashing">.iso dosyan desteklenen diskle karşılaştırılıyor: %%%1$d</string>
     <string name="disc_check_same">.iso dosyan desteklenen diskle birebir aynı (SHA-256 kontrol edildi).</string>
     <string name="disc_check_differs">.iso dosyan desteklenen diskle aynı boyutta ama içeriği farklı (SHA-256): hasarlı ya da diskin başka bir baskısının kalıbı olabilir. Oyun bir disk okuma hatasıyla durursa .iso dosyasını kendi diskinden yeniden oluştur.</string>
+    <string name="wrong_disc_lead">Bu, desteklenen disk (%1$s) değil. O sürümün kendi kopyanı kullan.</string>
+    <string name="wrong_disc_checking">Kurulum .iso dosyanı hâlâ desteklenen diskle (%1$s) karşılaştırıyor, bu yüzden bunun sebep olup olmadığını henüz söyleyemiyor.</string>
     <string name="setup_build_heading">Oyunu derle</string>
     <string name="setup_build_heading_update">Oyunu yeniden derle</string>
-    <string name="setup_build_sentence">Uygulama şimdi %1$s oyununu diskinden, bu cihazda derliyor. Senaryo ve çok oyunculu ikisi de dahil. Genelde 3 ila 15 dakika sürer. Android bildirimler için sorarsa izin ver: derlemenin ne kadar ilerlediğini gösterirler.</string>
-    <string name="setup_build_sentence_tools">Uygulama şimdi %1$s oyununu diskinden, bu cihazda derliyor. Senaryo ve çok oyunculu ikisi de dahil. Genelde 3 ila 15 dakika sürer.\n\nİlk seferde uygulama derleme araçlarını indirir (yaklaşık 45 MB) ve Android üç şey sorar. Bildirimler: İzin ver\'e dokun. Bilinmeyen uygulamaları yükleme: Ayarlar\'a dokun, Bu kaynaktan izin ver\'i aç, sonra buraya dön. Bu uygulamayı yükle: Yükle\'ye dokun.</string>
+    <string name="setup_build_sentence">Uygulama şimdi %1$s oyununu diskinden, bu cihazda derliyor. Senaryo ve çok oyunculu ikisi de dahil. Yeni bir telefonda genelde 3 ila 15 dakika, Skyth K56 gibi daha yavaş bir telefonda 10 ila 41 dakika sürer. Android bildirimler için sorarsa izin ver: derlemenin ne kadar ilerlediğini gösterirler.</string>
+    <string name="setup_build_sentence_tools">Uygulama şimdi %1$s oyununu diskinden, bu cihazda derliyor. Senaryo ve çok oyunculu ikisi de dahil. Yeni bir telefonda genelde 3 ila 15 dakika, Skyth K56 gibi daha yavaş bir telefonda 10 ila 41 dakika sürer.\n\nİlk seferde uygulama derleme araçlarını indirir (yaklaşık 45 MB) ve Android üç şey sorar. Bildirimler: İzin ver\'e dokun. Bilinmeyen uygulamaları yükleme: Ayarlar\'a dokun, Bu kaynaktan izin ver\'i aç, sonra buraya dön. Bu uygulamayı yükle: Yükle\'ye dokun.</string>
     <string name="setup_build_sentence_update">Uygulamanın bu güncellemesi için %1$s oyununun diskinden yeniden derlenmesi gerekiyor. Birkaç dakika sürer. Kayıtların ve ayarların korunur.</string>
     <string name="setup_build_begin">OYUNU DERLE</string>
     <string name="setup_build_running">%1$s diskinden derleniyor: senaryo ve çok oyunculu.</string>
@@ -685,6 +718,13 @@
     <string name="setup_build_download">Derleme araçları indirilemedi. İnternet bağlantını kontrol et, sonra Tekrar dene\'ye dokun.</string>
     <string name="setup_build_tools_refused">Derleme araçları yüklenmedi. Tekrar dene\'ye dokun. Android sorarsa Ayarlar\'a dokun, isterse Bu kaynaktan izin ver\'i aç, buraya geri dön ve Yükle\'ye dokun.</string>
     <string name="setup_retry">TEKRAR DENE</string>
+    <string name="tools_stuck_title">Derleme araçları yüklü değil</string>
+    <string name="tools_stuck_failed">Android derleme araçlarını yüklemedi (%1$s). Bazı telefonlarda yükleme sorusu hiç görünmez ya da yanıtlanamaz. Diskinde ve dosyalarında bir sorun yok.</string>
+    <string name="tools_stuck_unanswered">Android\'in derleme araçlarının yüklenmesiyle ilgili sorusu bir süredir yanıtını bekliyor. Bazı telefonlarda hiç görünmez ya da yanıtlanamaz. Diskinde ve dosyalarında bir sorun yok.</string>
+    <string name="tools_try_again">TEKRAR DENE</string>
+    <string name="tools_open_install_settings">Yükleme ayarlarını aç</string>
+    <string name="tools_install_by_hand">Elle yükle</string>
+    <string name="tools_by_hand_steps">1. Elle yükle\'ye dokun: tarayıcın recomp-toolchain.apk dosyasını indirir.\n2. İndirilen dosyayı aç ve Yükle\'ye dokun, sonra buraya dön: derleme kendiliğinden devam eder.</string>
     <string name="setup_share_log">Günlüğü paylaş</string>
     <string name="build_notice_title">Oyun derleniyor</string>
     <string name="build_done_notice">Oyun derlendi. Oynamak için dokun.</string>
@@ -746,7 +786,8 @@
     <string name="hud_lan">Yerel ağda görülen oyuncular: %1$d</string>
     <string name="console_title">Konsol komutu</string>
     <string name="console_run">Çalıştır</string>
-    <string name="console_hint">ör. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">ör. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">ör. cg_fov 85…</string>
     <string name="console_fov_wide">Geniş görüş (85°)</string>
     <string name="console_fov_default">Varsayılan görüş (65°)</string>
     <string name="console_show_fps">FPS\'yi göster</string>
@@ -773,4 +814,16 @@
     <string name="driver_rescue_keep">Benimkini tut</string>
     <string name="status_disc_not_set">%1$s kendi .iso dosyasından çalışır ve ayarlı bir dosya yok: oyun klasöründe yalnızca çalıştırılabilir dosyalar var ve .iso dosyası ne eski yerinde ne de Download klasöründe bulundu. Yeniden seç; kayıtların kalır.</string>
     <string name="choose_disc_image">.iso dosyasını seç</string>
+    <string name="notice_preparing_graphics">Bu bölüm için grafikler hazırlanıyor (yalnızca ilk ziyarette)…</string>
+    <string name="driver_gate_title">Bu telefonun grafik sürücüsü oyunu henüz çalıştıramıyor</string>
+    <string name="driver_gate_message">Uygulama, bu telefonun grafik sürücüsüyle küçük bir test resmi çizdi ve sonuç yanlış çıktı (%1$s).\n\nOyun büyük olasılıkla siyah bir ekran ya da görüntünün yalnızca bir kısmını gösterir. Sorun telefonun grafik çipinin sürücüsünde, senin yaptığın bir şeyde değil (%2$s).\n\n“Günlüğü paylaş”a dokunup bize gönder; böylece oyun bu çipte çalışacak hale getirilebilir. Oyunu yine de olduğu gibi deneyebilirsin.</string>
+    <string name="driver_gate_try">Yine de dene</string>
+    <string name="driver_checking">Bu telefonun grafik sürücüsü denetleniyor…</string>
+    <string name="graphics_check_title">Bu telefon oyunu çalıştıramıyor</string>
+    <string name="graphics_check_message">Hiçbir ayar ya da başka bir grafik sürücüsü, oyunun işleyicisinin burada ihtiyaç duyduğunu ekleyemez. Oyunlar Snapdragon 865 veya daha iyisini ya da Mali-G57 veya daha yenisini gerektirir.\n\nGrafik çipi: %1$s\nSürücü: %2$s\nEksik: %3$s\n\nBunun yanlış olduğunu düşünüyorsan Yine de devam et\'e dokun.</string>
+    <string name="graphics_check_continue">Yine de devam et</string>
+    <string name="device_lost_message">%1$s sürücüsü grafik çipini kaybetti.\nBaşka bir sürücü ya da telefonun kendi sürücüsünü seç: Yardım ve ayarlar › Grafik sürücüsü.\n\nOyun kapandı çünkü oyun çizim yaparken sürücü çipi sıfırladı ve ona bundan sonra gönderilen hiçbir şey tamamlanamadı. Bu, telefonun kendi sürücüsü değil; başka bir sürücü farklı davranabilir.</string>
+    <string name="device_lost_message_own">Oyun kapandı çünkü grafik sürücüsü grafik çipini kaybetti: oyun çizim yaparken sürücü çipi sıfırladı ve ona bundan sonra gönderilen hiçbir şey tamamlanamadı.\n\nKullanılan sürücü telefonun kendi sürücüsüydü.</string>
+    <string name="driver_status_lost">Bu telefonda bir oyunda grafik çipini kaybetti</string>
+    <string name="driver_status_lost_times">Bu telefonda bir oyunda grafik çipini kaybetti (×%1$d)</string>
 </resources>

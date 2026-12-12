@@ -4,6 +4,8 @@
 #include <mutex>
 #include <string>
 
+#include "device_commands.h"
+
 // The Vulkan device the runtime draws on, the pipeline layout every translated
 // shader is built against, and the pipeline cache. The translator emits a fixed
 // interface (bindings.h), so one layout serves every shader and no reflection
@@ -25,11 +27,24 @@ namespace vk::pipeline
     // the renderer depends on, plus the caller's own (the swapchain, for the
     // window). Both the presenter's device and the headless one come from here.
     // Opaque handles: a VkPhysicalDevice in, a VkDevice and its VkQueue out.
+    // `instanceVersion` is the apiVersion the device's instance was created
+    // with: a device works at the lower of that and its own (device_commands.h),
+    // and which commands and feature structures it may be given depends on it.
     // `features` is a pNext chain of feature structures the caller's
     // extensions need, or null.
-    bool CreateDevice(void* physical, uint32_t queueFamily,
+    bool CreateDevice(void* physical, uint32_t queueFamily, uint32_t instanceVersion,
                       const char* const* extraExtensions, uint32_t extraCount,
                       void** device, void** queue, void* features = nullptr);
+    // What the device CreateDevice made was created with, which says by which
+    // names its dynamic rendering and dynamic state commands may be asked for
+    // (device_commands.h).
+    device_commands::Route CommandRoute();
+    // One of those commands, asked of `device` (a VkDevice) by the names it was
+    // created for; null where the driver did not give it.
+    device_commands::Function DeviceCommand(void* device, device_commands::Id id);
+    // The Vulkan version the device works at (VK_MAKE_API_VERSION): the
+    // lower of its instance's and its own.
+    uint32_t ApiVersion();
     // Whether the physical device (a VkPhysicalDevice) offers a device extension.
     bool DeviceHasExtension(void* physical, const char* name);
     // Its first queue family that can draw; UINT32_MAX if none.
@@ -112,6 +127,10 @@ namespace vk::pipeline
     // fragment stage and is not a Mali, or as MW2_PIXEL_RECORDS says. Without
     // it each pixel reads its own.
     bool     SubgroupPixelRecords();
+    // The length of set 1's image array: bindings::kImageCount, or
+    // bindings::kSmallerImageCount where the app's self-test found the
+    // driver draws textures only out of a smaller set (MW2_DRIVER_FORM).
+    uint32_t ImageCount();
     // Whether pixel shaders take their float constants as a uniform block the
     // renderer binds at each draw's own (shader::PixelConstants::Uniform, and
     // set 2's third binding): by default where there are no subgroup pixel
@@ -203,6 +222,13 @@ namespace vk::pipeline
     // Whether the driver is given one creation at a time (a phone's, unless
     // it is Turnip): threads compiling side by side then only wait in turn.
     bool OneCreation();
+    // Whether a first visit's pipelines are built side by side, with the
+    // look-ahead (parallel_pipelines.h): a Mali under driver r41 with
+    // threads to spare, unless MW2_PARALLEL_PIPELINES says otherwise.
+    bool ParallelBuild();
+    // Whether the device's driver is Mesa's Turnip (an Adreno's, the one the
+    // app bundles): it builds whole pipelines, several at once.
+    bool Turnip();
 
     // Creates and destroys a shader module: a stronger check than spirv-val,
     // because it is the compiler that will actually run the shader.

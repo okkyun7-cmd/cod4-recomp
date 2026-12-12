@@ -261,7 +261,8 @@ class DriverActivity : AppCompatActivity() {
                 }
                 else -> AlertDialog.Builder(this)
                     .setTitle(driver.name)
-                    .setMessage(getString(R.string.driver_test_failed, result.reason))
+                    // A test that was interrupted says nothing of the driver, and the player is told that and not "failed".
+                    .setMessage(getString(if (result.verdict) R.string.driver_test_failed else R.string.driver_test_no_verdict, result.reason))
                     .setPositiveButton(R.string.close, null)
                     .setNeutralButton(R.string.driver_use_anyway) { _, _ -> choose(driver) }
                     .show()
@@ -306,9 +307,8 @@ class DriverActivity : AppCompatActivity() {
         // What the catalog has for this chip that is not on the phone yet, as it ranks them.
         val text = DriverAuto.gpuText(this)
         val gpu = Gpu.parse(text)
-        offered = catalog.drivers
-            .filter { it.fits(gpu, Build.VERSION.SDK_INT) && it.url.isNotEmpty() && store.ofCatalog(it, prefs) == null }
-            .sortedByDescending { it.rankOn(gpu) }
+        offered = catalog.listed(gpu, Build.VERSION.SDK_INT, DriverCatalog.game, text)
+            .filter { it.url.isNotEmpty() && store.ofCatalog(it, prefs) == null }
         current.text = getString(R.string.driver_in_use, chosenName())
         list.adapter = Adapter()
     }
@@ -356,13 +356,16 @@ class DriverActivity : AppCompatActivity() {
 
     /** What this phone found out about a driver, in the player's language, or "". */
     private fun verdictText(id: String): String {
-        val verdict = prefs.driverVerdicts[id] ?: return ""
-        return when {
+        val verdict = prefs.driverVerdicts[id]
+        val seen = when {
+            verdict == null -> ""
             verdict == "good" -> getString(R.string.driver_status_good)
             verdict == "ok" -> getString(R.string.driver_status_ok)
             verdict.startsWith("fail") -> getString(R.string.driver_status_failed, verdict.removePrefix("fail:").trim())
             else -> ""
         }
+        // A driver that drew the game and then lost the graphics chip in one is not shown as plainly good.
+        return listOf(seen, DeviceLost.statusLine(this, prefs.driverLostDevices[id] ?: 0)).filter { it.isNotEmpty() }.joinToString("\n")
     }
 
     /** The system's driver, every unpacked one, then what the catalog has for this chip. */

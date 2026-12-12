@@ -8,6 +8,7 @@
 // machines advance inside it and a silent run must still finish its sounds.
 #include <ppc_recomp_shared.h>
 #include "audio.h"
+#include "../audio_cushion.h"
 #include "../diagnostics.h"
 #include "../env.h"
 #include "../guest.h"
@@ -17,15 +18,21 @@
 #include "../platform.h"
 #include "../kernel/kernel.h"
 #include "../kernel/voice.h"
+#include "../title.h"
 
 #ifdef MW2_USE_SDL
 #include <SDL3/SDL.h>
 #endif
 
+#include "../away.h"
 #ifdef MW2_ANDROID
 #include "../android/android.h"
 #endif
 
+#ifdef MW2_ANDROID
+#include <sched.h>
+#endif
+#include <cstdio>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -253,6 +260,56 @@ namespace
         }
     };
 
+#ifdef MW2_ANDROID
+    // MW2_TRACE_MOVIES: a mixer frame that came late, and what held it. The
+    // frame is due on the title's 5.333 ms clock; it may be woken late (the
+    // thread waited to be run) or take long (the title's callback waited,
+    // for a lock or for the processor). The kernel's own count of the time
+    // this thread was runnable and not running (schedstat) says which.
+    class MixerTrace
+    {
+    public:
+        struct Sample
+        {
+            uint64_t cpuNs = 0, waitNs = 0;
+        };
+
+        Sample Take()
+        {
+            Sample s;
+            if (!movies::On()) return s;
+            if (FILE* file = std::fopen("/proc/thread-self/schedstat", "r"))
+            {
+                unsigned long long cpu = 0, wait = 0, slices = 0;
+                if (std::fscanf(file, "%llu %llu %llu", &cpu, &wait, &slices) == 3) { s.cpuNs = cpu; s.waitNs = wait; }
+                std::fclose(file);
+            }
+            return s;
+        }
+
+        void Frame(Clock::time_point due, Clock::time_point woke, Clock::time_point finished, const Sample& began)
+        {
+            if (!movies::On()) return;
+            const Sample ended = Take();
+            const double wokeLateMs = std::chrono::duration<double, std::milli>(woke - due).count();
+            const double tookMs = std::chrono::duration<double, std::milli>(finished - woke).count();
+            if (wokeLateMs >= kReportMs || tookMs >= kReportMs)
+            {
+                LOGI("movies: mixer frame woke %.1f ms late (waiting for a core %.1f ms of it), took %.1f ms "
+                     "(running %.1f ms, waiting for a core %.1f ms), on cpu %d",
+                     wokeLateMs, double(began.waitNs - m_afterWait) / 1e6, tookMs,
+                     double(ended.cpuNs - began.cpuNs) / 1e6, double(ended.waitNs - began.waitNs) / 1e6,
+                     sched_getcpu());
+            }
+            m_afterWait = ended.waitNs;
+        }
+
+    private:
+        static constexpr double kReportMs = 4.0;
+        uint64_t m_afterWait = 0;
+    };
+#endif
+
     void WorkerMain()
     {
         crash::RegisterThread("audio worker");
@@ -263,7 +320,8 @@ namespace
         // Late, this thread is a click: it runs ahead of everything of the
         // title's that is only slow when late.
         android::perf::RaiseAudioPriority();
-        Clock::time_point due{};
+        Clock::time_point due{}, woke{};
+        MixerTrace trace;
 #endif
 
 #ifndef MW2_ANDROID
@@ -271,14 +329,14 @@ namespace
 #endif
         for (;;)
         {
-#ifdef MW2_ANDROID
-            // The app is not in front: no frame is mixed until it is again.
-            // The title's callback is guest code a frame, and with the title
-            // held at its frame (VdSwap) it would be the run's last work
-            // (android::WaitWhilePaused). The frames due meanwhile are not
+            // The game is away and held: no frame is mixed until it is
+            // back. The title's callback is guest code a frame, and with the
+            // title held at its frame (VdSwap) it would be the run's last
+            // work (away::WaitWhilePaused). The frames due meanwhile are not
             // owed: the clock catches up below, as after a stopped process.
-            android::WaitWhilePaused(/*evenOnline=*/true);
-#endif
+            // Kept for the others, the title goes on and so does its mixer,
+            // unheard (SubmitFrame; away::MixerWaitWhilePaused says why).
+            away::MixerWaitWhilePaused();
             uint32_t callback = 0, context = 0;
             {
                 std::unique_lock<std::mutex> guard(g_lock);
@@ -328,10 +386,11 @@ namespace
                     const uint32_t cushion = android::audio::CushionFrames();
                     if (held > cushion) interval += kFrameInterval / 200;
                     else if (held + 2 <= cushion && cushion > android::audio::DeviceFrames())
-                        interval -= kFrameInterval / 50;
+                        interval -= kFrameInterval / audio_cushion::HurryDivisor(held, cushion);
                     else if (held == 0) interval -= kFrameInterval / 200;
                 }
                 due = pick->next;
+                woke = now;
                 pick->next += interval;
 #else
                 Clock::time_point due = pick->next;
@@ -355,19 +414,46 @@ namespace
             lastPump = Clock::now();
 #endif
             g_callbacks++;
+#ifdef MW2_ANDROID
+            const MixerTrace::Sample began = trace.Take();
+#endif
             // The callback takes the context it registered: the title's own object.
             caller.Call(callback, context);
 #ifdef MW2_ANDROID
-            android::audio::MixedLate(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - due).count());
+            const auto finished = Clock::now();
+            trace.Frame(due, woke, finished, began);
+            android::audio::MixedLate(std::chrono::duration_cast<std::chrono::nanoseconds>(finished - due).count());
 #endif
         }
     }
+
+#ifdef T_VOICE_STATES_IN_USE
+    // MW2_TRACE_VOICES=1: once a second while the game is away, how many of the title's voice states are in use and how many
+    // mixer callbacks were made in that second (a kept game's mixer makes 188; held, none).
+    void VoiceProbe()
+    {
+        uint64_t lastCallbacks = 0;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const uint32_t used = __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(guest::Base() + T_VOICE_STATES_IN_USE));
+            const uint64_t callbacks = g_callbacks.load();
+            if (away::Paused())
+                LOGI("voices: %u of %u voice states in use while the game is away (%s); %llu mixer callbacks in the last second", used,
+                     unsigned(T_VOICE_STATES), away::Current() == away::Action::Hold ? "held" : "kept", (unsigned long long)(callbacks - lastCallbacks));
+            lastCallbacks = callbacks;
+        }
+    }
+#endif
 
     void EnsureWorker()
     {
         if (g_workerStarted) return;
         g_workerStarted = true;
+#ifdef T_VOICE_STATES_IN_USE
+        if (diag::Flag("MW2_TRACE_VOICES"))
+            platform::StartThread([](void*) { VoiceProbe(); }, nullptr, 256u * 1024u, "voice probe");
+#endif
         // The mixer callback is guest code and runs on this thread, so the
         // thread needs a host stack the guest's frames fit in (platform.h).
         if (!platform::StartThread([](void*) { WorkerMain(); }, nullptr,
@@ -435,6 +521,11 @@ void apu::audio::SubmitFrame(uint32_t handle, uint32_t samplesGuestAddress)
     if ((handle & 0xFFFF0000u) != kHandleTag || i >= kMaxClients || !samplesGuestAddress) return;
     g_frames++;
     Dump(samplesGuestAddress);
+    // The game is away and kept going: nobody hears it. The sink's stream is
+    // paused (android::audio::SetPaused), so the frame would sit in its ring
+    // until the ring is full; it is dropped here, and the mixer's frame was
+    // mixed for the title's state alone (WorkerMain).
+    if (away::Paused()) { g_dropped++; return; }
     if (movies::On())
     {
         double queuedMs = QueuedFrames() * (kSamplesPerChannel * 1000.0 / kFrequency), deviceMs = -1.0;

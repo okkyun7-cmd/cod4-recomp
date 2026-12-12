@@ -4,6 +4,7 @@
 // memory. The Vulkan renderer and the rest of the GPU thread are replaced by
 // recording fakes; no game data, no recompiled code and no GPU are involved.
 #include "tests/fake_guest.h"
+#include "runtime/away.h"
 #include "runtime/gpu/gpu.h"
 #include "runtime/gpu/internal.h"
 #include "runtime/gpu/memory_watch.h"
@@ -39,6 +40,27 @@ namespace
     std::atomic<bool> g_running{ true };
     constexpr uint32_t kArenaAddress = 0x7000;
     std::vector<std::pair<uint32_t, uint32_t>> g_arena;
+
+    // What the look-ahead told the renderer of a draw further on: the call, the
+    // registers below the constant windows as it had them, and what the world
+    // was like while it read (a word of memory the stream writes later, the
+    // swaps made): reading on must do nothing the stream does.
+    struct Foreseen
+    {
+        vk::renderer::DrawCall call;
+        std::vector<uint32_t> low;
+        uint32_t memory = 0;
+        size_t swaps = 0;
+    };
+    std::vector<Foreseen> g_foreseen;
+    constexpr uint32_t kLaterWrite = 0x4C000;
+    // The fake renderer asks for the look-ahead in the `g_lookIn`th draw from
+    // now, as a draw that finds its pipeline not built does, and then does
+    // what the test says while it still stands in that draw.
+    int g_lookIn = 0;
+    bool g_lookFresh = true;
+    void (*g_afterLook)() = nullptr;
+    std::atomic<int> g_queryBegins{ 0 }, g_queryEnds{ 0 };
 }
 
 namespace vk::renderer
@@ -46,13 +68,23 @@ namespace vk::renderer
     void Draw(const gpu::RegisterFile& registers, const DrawCall& call)
     {
         g_draws.push_back({ call, std::make_unique<gpu::RegisterFile>(registers) });
+        if (g_lookIn && !--g_lookIn)
+        {
+            gpu::detail::LookAhead(g_lookFresh);
+            if (g_afterLook) g_afterLook();
+        }
+    }
+    void Foresee(const gpu::RegisterFile& registers, const DrawCall& call)
+    {
+        g_foreseen.push_back({ call, std::vector<uint32_t>(registers.values, registers.values + gpu::kConstantBaseAlu),
+                               uint32_t(*GuestPtr<be32>(fake::kPhysicalBase + kLaterWrite)), g_swaps.size() });
     }
     void Resolve(const gpu::RegisterFile&) { g_resolves++; }
     void Swap(uint32_t frontBuffer, void (*)(uint32_t, uint64_t)) { g_swaps.push_back(frontBuffer); }
     void BeforeCompletion() { g_completions++; }
     void Idle() { g_idles++; }
-    void BeginOcclusionQuery() {}
-    bool EndOcclusionQuery(uint32_t, uint64_t&) { return false; }
+    void BeginOcclusionQuery() { g_queryBegins++; }
+    bool EndOcclusionQuery(uint32_t, uint64_t&) { g_queryEnds++; return false; }
     void CollectOcclusionQueries(void (*)(uint32_t, uint64_t)) {}
     uint64_t CompletedSubmission() { return 0; }
 }
@@ -77,7 +109,7 @@ namespace gpu
             return true;
         }
 #if MW2_DIAGNOSTICS
-        void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode) {}
+        void CensusDraw(const RegisterFile&, uint32_t, uint32_t, bool, EdramMode, uint64_t, uint64_t) {}
         void CensusSwap() {}
         bool DumpingTextures() { return false; }
         void DumpBoundTextures(const RegisterFile&) {}
@@ -441,6 +473,74 @@ namespace
         assert(g_swaps.size() == swaps + 1 && g_swaps.back() == 0x12);
     }
 
+    // The pause gate closed (the app has the game away: away.h), a frame at a
+    // time: the frame in hand is drawn whole, the ones after it are let through
+    // the stream with their fences and their counts answered and their draws,
+    // resolves and swaps left out, and the first frame after the gate opens
+    // that begins after it is drawn again. The renderer is never left with
+    // half a frame, and the title never waits for an answer that is not
+    // written.
+    void AwayFrames()
+    {
+        constexpr uint32_t kRecord = 0x4A000;        // an occlusion query's end record; the begin record is 0x20 above
+        auto frame = [&](uint32_t front) {
+            Run(AutoDraw(4, 3));
+            Run({ Type3(PM4_XE_SWAP, 4), 0x53574150, front, 1280, 720 });
+        };
+        const size_t draws = g_draws.size(), swaps = g_swaps.size();
+        const int resolves = g_resolves;
+
+        // Open: a frame is drawn.
+        frame(0x21);
+        assert(g_draws.size() == draws + 1 && g_swaps.size() == swaps + 1);
+
+        // The gate closes while a frame is in hand: that frame is drawn whole,
+        // and swapped, and the one that begins after it is not.
+        away::detail::gate.Close();
+        Run(AutoDraw(4, 3));
+        assert(g_draws.size() == draws + 2);
+        Run({ Type3(PM4_XE_SWAP, 4), 0x53574150, 0x22, 1280, 720 });
+        assert(g_swaps.size() == swaps + 2 && g_swaps.back() == 0x22);
+
+        // Away: nothing is drawn, resolved or swapped, however many frames come.
+        Run({ Type0(gpu::RB_MODECONTROL, 1), uint32_t(gpu::EdramMode::Copy) });
+        for (int i = 0; i < 3; i++)
+        {
+            frame(0x30 + i);
+            Run(AutoDraw(6, 3));                       // a resolve, as the mode is Copy
+        }
+        Run({ Type0(gpu::RB_MODECONTROL, 1), uint32_t(gpu::EdramMode::ColorDepth) });
+        assert(g_draws.size() == draws + 2 && g_swaps.size() == swaps + 2 && g_resolves == resolves);
+
+        // What the title waits for is still written: a fence, and a query's
+        // count, which is zero and is written without the renderer being asked.
+        const int completions = g_completions;
+        Run({ Type3(PM4_EVENT_SHD, 3), 0, 0x4A100, 0xFEED });
+        assert(Mem(0x4A100) == 0xFEED && g_completions == completions + 1);
+        for (uint32_t word = 0; word < 16; word++) *GuestPtr<uint32_t>(VaOf(kRecord) + word * 4) = 0xFFFFFEED;
+        const int begins = g_queryBegins, ends = g_queryEnds;
+        Run({ Type0(gpu::RB_SAMPLE_COUNT_ADDR, 1), kRecord + 0x20, Type3(0x5B, 1), 0 });   // begin
+        Run({ Type0(gpu::RB_SAMPLE_COUNT_ADDR, 1), kRecord, Type3(0x5B, 1), 0 });          // end
+        auto* begin = GuestPtr<uint32_t>(VaOf(kRecord + 0x20));
+        auto* end = GuestPtr<uint32_t>(VaOf(kRecord));
+        assert(begin[4] == 0 && end[0] == 0 && end[4] == 0);
+        assert(g_queryBegins == begins && g_queryEnds == ends);
+
+        // The gate opens: the frame in hand is still not drawn -- it began away
+        // -- and the next is.
+        away::detail::gate.Open();
+        Run(AutoDraw(4, 3));
+        Run({ Type3(PM4_XE_SWAP, 4), 0x53574150, 0x40, 1280, 720 });
+        assert(g_draws.size() == draws + 2 && g_swaps.size() == swaps + 2);
+        frame(0x41);
+        assert(g_draws.size() == draws + 3 && g_swaps.size() == swaps + 3 && g_swaps.back() == 0x41);
+
+        // Drawn, a query goes to the renderer as it always did.
+        Run({ Type0(gpu::RB_SAMPLE_COUNT_ADDR, 1), kRecord + 0x20, Type3(0x5B, 1), 0 });
+        Run({ Type0(gpu::RB_SAMPLE_COUNT_ADDR, 1), kRecord, Type3(0x5B, 1), 0 });
+        assert(g_queryBegins == begins + 1 && g_queryEnds == ends + 1);
+    }
+
     void IdleAndInterrupts()
     {
         const size_t interrupts = g_interrupts.size();
@@ -467,14 +567,31 @@ namespace
         Run({ Type3(PM4_IB, 2), 0x50000, 3 });
         assert(Mem(0x49000) == 0x1B);
 
-        // Misaligned, oversized and empty buffers are not run.
+        // Misaligned and empty buffers are not run, nor one whose last dword
+        // is outside the title's memory.
         for (uint32_t i = 0; i < 4; i++) SetMem(0x49010 + i * 4, 0);
         PutPhysical(0x50020, { Type3(PM4_MEM_WRITE, 2), 0x49010, 0x1C });
         PutPhysical(0x50040, { Type3(PM4_MEM_WRITE, 2), 0x49014, 0x1D });
+        PutPhysical(0x5FFFE0, { Type3(PM4_MEM_WRITE, 2), 0x49018, 0x1E });
         Run({ Type3(PM4_IB, 2), 0x50024, 3,          // not 32-byte aligned
-              Type3(PM4_IB, 2), 0x50040, 20000,      // far longer than a real buffer
+              Type3(PM4_IB, 2), 0x5FFFE0, 9,         // eight dwords of memory are left there
               Type3(PM4_IB, 2), 0x50040, 0 });       // nothing in it
-        assert(Mem(0x49010) == 0 && Mem(0x49014) == 0);
+        assert(Mem(0x49010) == 0 && Mem(0x49014) == 0 && Mem(0x49018) == 0);
+        // The same one within memory is run.
+        Run({ Type3(PM4_IB, 2), 0x5FFFE0, 8 });
+        assert(Mem(0x49018) == 0x1E);
+
+        // A buffer is as long as the title made D3D's segments, not as long
+        // as D3D's own sizes make them (16,384 dwords): one of 20,000 dwords
+        // is run, to its end.
+        Words longOne = { Type3(PM4_MEM_WRITE, 2), 0x4901C, 0x1F };
+        longOne.resize(20000 - 3, Type2());
+        Append(longOne, { Type3(PM4_MEM_WRITE, 2), 0x49020, 0x20 });
+        PutPhysical(0x100000, longOne);
+        SetMem(0x4901C, 0);
+        SetMem(0x49020, 0);
+        Run({ Type3(PM4_IB, 2), 0x100000, 20000 });
+        assert(Mem(0x4901C) == 0x1F && Mem(0x49020) == 0x20);
 
         // Buffers nest, but not without limit: the sixth level down is not run.
         for (uint32_t level = 1; level <= 6; level++)
@@ -546,6 +663,226 @@ namespace
         assert(gpu::DisplayColourTable(table));
         for (uint32_t i = 0; i < 256; i++) assert(table[i] == ((i << 20) | (i << 10) | i));
     }
+
+    // ---- the look-ahead ----------------------------------------------------------
+    // What it told the renderer from the draw it was asked in is what the
+    // stream then drew: the same draws in the same order, each with the
+    // shaders and the registers below the constant windows it was drawn with.
+    void ForeseenAsDrawn(size_t foreseen, size_t drawn, size_t count)
+    {
+        assert(g_foreseen.size() >= foreseen + count && g_draws.size() >= drawn + count);
+        for (size_t i = 0; i < count; i++)
+        {
+            const Foreseen& ahead = g_foreseen[foreseen + i];
+            const Drawn& made = g_draws[drawn + i];
+            assert(ahead.call.primitive == made.call.primitive && ahead.call.indexCount == made.call.indexCount);
+            assert(ahead.call.indexed == made.call.indexed && ahead.call.index32 == made.call.index32);
+            assert(ahead.call.vertexHash == made.call.vertexHash && ahead.call.vertexWords == made.call.vertexWords);
+            assert(ahead.call.pixelHash == made.call.pixelHash && ahead.call.pixelWords == made.call.pixelWords);
+            for (uint32_t index = 0; index < gpu::kConstantBaseAlu; index++)
+                assert(ahead.low[index] == made.registers->values[index]);
+        }
+    }
+
+    Words Immediate(uint32_t type, const Words& code)
+    {
+        Words w = { Type3(PM4_IM_LOAD_IMMEDIATE, uint32_t(2 + code.size())), type, uint32_t(code.size()) };
+        w.insert(w.end(), code.begin(), code.end());
+        return w;
+    }
+    void Add(Words& to, const Words& more) { to.insert(to.end(), more.begin(), more.end()); }
+
+    void LookAhead()
+    {
+        const uint32_t mask = gpu::RB_COLOR_MASK, blend = gpu::RB_BLENDCONTROL0, mode = gpu::RB_MODECONTROL;
+        const uint32_t colourDepth = uint32_t(gpu::EdramMode::ColorDepth), copy = uint32_t(gpu::EdramMode::Copy);
+        SetMem(kLaterWrite, 0);
+        PutPhysical(0x23000, { 0x0000000B, 0x0000000C });                // for LOAD_ALU_CONSTANT
+        PutPhysical(0x24000, { 0x000000F1, 0x000000F2, 0x000000F3 });    // a pixel shader not loaded before
+        // A buffer with a buffer in it, a shader load, and a last packet that runs past its end.
+        Words inner = { Type0(mask, 1), 0x9 };
+        Add(inner, AutoDraw(4, 3));
+        PutPhysical(0x53100, inner);
+        Words buffer = { Type0(blend, 1), 0xAAAA0001 };
+        Add(buffer, Immediate(0, { 0x31, 0x32 }));
+        Add(buffer, AutoDraw(4, 9));
+        Append(buffer, { Type3(PM4_IB, 2), 0x53100, uint32_t(inner.size()) });
+        Add(buffer, AutoDraw(5, 9));
+        Append(buffer, { Type3(PM4_MEM_WRITE, 200), 0x4C100, 1 });
+        PutPhysical(0x53000, buffer);
+
+        Words s;
+        Add(s, Immediate(0, { 0x11, 0x12, 0x13 }));
+        Add(s, Immediate(1, { 0x21, 0x22 }));
+        Append(s, { Type3(PM4_SET_BIN_SELECT, 2), 0xFFFFFFFF, 0xFFFFFFFF, Type3(PM4_SET_BIN_MASK, 2), 0xFFFFFFFF, 0xFFFFFFFF,
+                    Type0(mask, 1), 0xF, Type0(blend, 1), 0x00010001, Type0(mode, 1), colourDepth });
+        Add(s, AutoDraw(4, 3));                                          // the draw the look-ahead is asked in
+        // From here on is what it reads.
+        Append(s, { Type0(mask, 1), 0x7, Type3(PM4_MEM_WRITE, 2), kLaterWrite, 0x5A });
+        Add(s, AutoDraw(4, 6));                                          // 1
+        Append(s, { Type1(0x120, 0x121), 0xAA, 0xBB,
+                    Type3(PM4_SET_CONSTANT, 2), (4u << 16) | (mode - gpu::kConstantBaseRegisters), colourDepth,
+                    Type3(PM4_SET_CONSTANT, 5), (0u << 16) | 8, 1, 2, 3, 4,
+                    Type3(PM4_SET_CONSTANT2, 2), blend, 0x12345678,
+                    Type3(0x2F, 3), 0x23000, (4u << 16) | (gpu::RB_COLORCONTROL - gpu::kConstantBaseRegisters), 2,
+                    Type3(PM4_DRAW_INDX_2, 3), 4u | (0u << 6) | (1u << 11) | (6u << 16), 0x30000, 6 });   // 2
+        Append(s, { Type3(PM4_IM_LOAD, 2), 0x24000 | 1, 3,
+                    Type3(PM4_DRAW_INDX, 2), 0xFEED, 1u | (2u << 6) | (3u << 16) });                      // 3
+        // A resolve is neither drawn nor foreseen.
+        Append(s, { Type0(mode, 1), copy });
+        Add(s, AutoDraw(6, 3));
+        Append(s, { Type0(mode, 1), colourDepth });
+        // A predicated packet the bins rule out, and one they let through.
+        Append(s, { Type3(PM4_SET_BIN_SELECT, 2), 0, 0x1, Type3(PM4_SET_BIN_MASK, 2), 0, 0x2,
+                    Type3(PM4_SET_CONSTANT2, 2, true), mask, 0x3,
+                    Type3(PM4_SET_BIN_MASK_LO, 1), 0x3,
+                    Type3(PM4_SET_CONSTANT2, 2, true), mask, 0x5 });
+        Add(s, AutoDraw(4, 12));                                         // 4
+        Append(s, { Type3(PM4_IB, 2), 0x53000, uint32_t(buffer.size()) });   // 5, 6, 7
+        Add(s, AutoDraw(4, 15));                                         // 8
+        Append(s, { Type3(PM4_XE_SWAP, 4), 0x53574150, 0x34, 1280, 720, Type0(mask, 1), 0xF });
+        Add(s, AutoDraw(4, 18));                                         // 9
+        // An opcode nobody knows, and a load refused for its two lengths.
+        Append(s, { Type3(0x7E, 3), 1, 2, 3, Type3(PM4_IM_LOAD_IMMEDIATE, 5), 0, 9, 1, 2, 3 });
+        Add(s, AutoDraw(4, 21));                                         // 10
+
+        const size_t drawn = g_draws.size(), foreseen = g_foreseen.size(), swaps = g_swaps.size();
+        const gpu::detail::LookAheadCounts before = gpu::detail::LookAheadSoFar();
+        g_lookIn = 1;
+        g_lookFresh = true;
+        Run(s);
+        assert(g_draws.size() == drawn + 11 && g_foreseen.size() == foreseen + 10);
+        ForeseenAsDrawn(foreseen, drawn + 1, 10);
+        // Reading on did nothing the stream does: no write, no swap.
+        for (size_t i = foreseen; i < g_foreseen.size(); i++)
+            assert(g_foreseen[i].memory == 0 && g_foreseen[i].swaps == swaps);
+        assert(Mem(kLaterWrite) == 0x5A && g_swaps.size() == swaps + 1);
+        // And the stream ran as it runs without it.
+        assert((*g_draws[drawn + 1].registers)[mask] == 0x7);
+        assert((*g_draws[drawn + 2].registers)[blend] == 0x12345678);
+        assert((*g_draws[drawn + 2].registers)[gpu::RB_COLORCONTROL] == 0xB);
+        assert((*g_draws[drawn + 3].call.pixelCode == 0xF1) && g_draws[drawn + 3].call.pixelWords == 3);
+        assert((*g_draws[drawn + 4].registers)[mask] == 0x5);
+        assert((*g_draws[drawn + 6].registers)[mask] == 0x9 && g_draws[drawn + 6].call.vertexWords == 2);
+        assert(g_draws[drawn + 7].call.primitive == 5 && g_draws[drawn + 8].call.indexCount == 15);
+        const gpu::detail::LookAheadCounts after = gpu::detail::LookAheadSoFar();
+        assert(after.readings == before.readings + 1 && after.draws == before.draws + 11);
+        assert(after.swaps == before.swaps + 1 && after.cutShort == before.cutShort);
+    }
+
+    void LookAheadFromInsideBuffers()
+    {
+        // Asked in a draw two buffers down, whose packet has dwords it does not
+        // read, as has the packet that named the buffer it is in: what is read
+        // is the rest of each buffer from the end of that packet, the
+        // innermost first, then the ring.
+        const uint32_t mask = gpu::RB_COLOR_MASK;
+        Words inner = { Type0(mask, 1), 0x2,
+                        Type3(PM4_DRAW_INDX_2, 4), 4u | (2u << 6) | (3u << 16), 0xDEAD0001, 0xBEEF0002, 0xF00D0003,
+                        Type0(mask, 1), 0x3 };
+        Add(inner, AutoDraw(4, 6));
+        PutPhysical(0x54100, inner);
+        Words outer = AutoDraw(4, 3);
+        Append(outer, { Type3(PM4_IB, 3), 0x54100, uint32_t(inner.size()), 0xC0FFEE00, Type0(mask, 1), 0x1 });
+        Add(outer, AutoDraw(4, 9));
+        PutPhysical(0x54000, outer);
+        Words s;
+        Add(s, Immediate(0, { 0x41, 0x42 }));
+        Add(s, Immediate(1, { 0x51 }));
+        Append(s, { Type0(gpu::RB_MODECONTROL, 1), uint32_t(gpu::EdramMode::ColorDepth),
+                    Type3(PM4_IB, 2), 0x54000, uint32_t(outer.size()), Type0(mask, 1), 0x4 });
+        Add(s, AutoDraw(4, 12));
+
+        const size_t drawn = g_draws.size(), foreseen = g_foreseen.size();
+        g_lookIn = 2;
+        g_lookFresh = true;
+        Run(s);
+        assert(g_draws.size() == drawn + 5 && g_foreseen.size() == foreseen + 3);
+        ForeseenAsDrawn(foreseen, drawn + 2, 3);
+        assert(g_foreseen[foreseen].low[mask] == 0x3 && g_foreseen[foreseen].call.indexCount == 6);
+        assert(g_foreseen[foreseen + 1].low[mask] == 0x1 && g_foreseen[foreseen + 2].low[mask] == 0x4);
+    }
+
+    void LookAheadAlongTheRing()
+    {
+        // What the title has written past the batch is read too, up to the
+        // write pointer and round the ring's end; what it writes while the
+        // consumer stands in the draw is read when asked again, and no more
+        // than that; and a draw further on that the reading already passed
+        // has nothing read for it.
+        static constexpr uint32_t ring = kRing + 0x2000, wrap = 63;
+        static const auto put = [](uint32_t index, const Words& w) {
+            for (size_t i = 0; i < w.size(); i++) *GuestPtr<be32>(ring + uint32_t((index + i) & wrap) * 4) = w[i];
+        };
+        static const auto masked = [](uint32_t value) {
+            Words w = { Type0(gpu::RB_COLOR_MASK, 1), value };
+            Add(w, AutoDraw(4, 3));
+            return w;
+        };
+        static const auto written = [](uint32_t index) { *GuestPtr<be32>(gpu::detail::kCpRbWptr) = index; };
+        static size_t foreseen;
+        const size_t drawn = g_draws.size();
+        foreseen = g_foreseen.size();
+        const gpu::detail::LookAheadCounts before = gpu::detail::LookAheadSoFar();
+
+        put(56, masked(1));
+        put(60, masked(2));
+        put(0, masked(3));
+        written(4);
+        g_lookIn = 1;
+        g_lookFresh = true;
+        g_afterLook = [] {
+            assert(g_foreseen.size() == foreseen + 2);
+            put(4, masked(4));
+            written(8);
+            gpu::detail::LookAhead(false);
+            assert(g_foreseen.size() == foreseen + 3);
+            gpu::detail::LookAhead(false);
+            assert(g_foreseen.size() == foreseen + 3);
+        };
+        gpu::detail::ExecuteRing(ring, 56, wrap, 4);
+        g_afterLook = nullptr;
+        gpu::detail::LookAheadCounts counts = gpu::detail::LookAheadSoFar();
+        assert(counts.readings == before.readings + 1 && counts.carriedOn == before.carriedOn + 1);
+
+        // The next batch is what was read: asked in its first draw, nothing is read again.
+        g_lookIn = 1;
+        g_lookFresh = false;
+        gpu::detail::ExecuteRing(ring, 60, wrap, 12);
+        assert(g_draws.size() == drawn + 4 && g_foreseen.size() == foreseen + 3);
+        ForeseenAsDrawn(foreseen, drawn + 1, 3);
+        assert(g_foreseen[foreseen + 2].low[gpu::RB_COLOR_MASK] == 4);
+        counts = gpu::detail::LookAheadSoFar();
+        assert(counts.readings == before.readings + 1 && counts.carriedOn == before.carriedOn + 1);
+
+        // Past where the reading ended it begins again from the consumer's place, asked for or not.
+        put(8, masked(5));
+        put(12, masked(6));
+        written(16);
+        g_lookIn = 1;
+        g_lookFresh = false;
+        gpu::detail::ExecuteRing(ring, 8, wrap, 4);
+        assert(g_foreseen.size() == foreseen + 4);
+        assert(gpu::detail::LookAheadSoFar().readings == before.readings + 2);
+        gpu::detail::ExecuteRing(ring, 12, wrap, 4);
+        ForeseenAsDrawn(foreseen + 3, drawn + 5, 1);
+
+        // A draw the reading had read past asks afresh, as one does that
+        // misses a pipeline the reading did not name: counted, and read again
+        // from there. One that asks from past the reading's end is not.
+        const uint64_t passed = gpu::detail::LookAheadSoFar().passed;
+        put(16, masked(7));
+        put(20, masked(8));
+        written(24);
+        g_lookIn = 1;
+        g_lookFresh = true;
+        g_afterLook = [] { g_lookIn = 1; };
+        gpu::detail::ExecuteRing(ring, 16, wrap, 8);
+        g_afterLook = nullptr;
+        g_lookIn = 0;
+        assert(gpu::detail::LookAheadSoFar().passed == passed + 1);
+        written(0);
+    }
 }
 
 int main()
@@ -558,11 +895,15 @@ int main()
     ScratchWriteBack();
     Waits();
     Predication();
+    AwayFrames();
     IdleAndInterrupts();
     IndirectBuffers();
     BadPackets();
     WrappingRing();
     DisplayColourTable();
+    LookAhead();
+    LookAheadFromInsideBuffers();
+    LookAheadAlongTheRing();
     std::puts("gpu-command-processor-test ok");
     std::fflush(stdout);
     return 0;

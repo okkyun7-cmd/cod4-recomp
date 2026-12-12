@@ -56,6 +56,19 @@ class Thresholds:
     # scenario is calm. In a fight the weapons' flashes, sparks and the
     # jolt of a hit are such frames by design (Context.combat_from).
     local_flash_events: int = 1
+    # Falling rain (a scenario says where it rains: Shadows of Evil's, Context.rain): a drop close to the camera
+    # is a bright bar for a frame, in neither neighbour. One was 19 by 175 pixels of a picture 480 by 270 (4% of
+    # its width, 65% of its height, 1.6% of the frame) with the view standing, and thin ones of 7 by 27 to 39
+    # showed in the same second, in the pictures either side too. Such a bar, brighter than its neighbours, at
+    # most `streak_wide` of the width and `streak_aspect` times higher than wide in pixels, is said and not judged
+    # where it rains; a patch that is broad, squat or darker than the frames either side is judged as before.
+    streak_wide: float = 0.06
+    # The whole view for one frame (Context.view_jumps): The Giant shows one frame of another view, the camera a
+    # few degrees off, about once in a thousand frames, and so does the PC build with the same inputs (3 in 2029
+    # frames, 5 to 40% of the picture's brightness changing in a patch of the whole frame; the Thor's was 62.5%
+    # with the neighbouring frames alike). A patch of this share is said, not judged, where the scenario says so.
+    view_jump_share: float = 0.3
+    streak_aspect: float = 5.0
     # Blocks: rectangles of one size on one lattice in a frame. The recorded
     # lattices have 9 to 59 with a regularity of 0.94 to 1.00 across and
     # down (0.8 and more in 82 of 89 frames of Dome's); clean play has at
@@ -71,6 +84,14 @@ class Thresholds:
     block_side_most: float = 38.0
     block_regular: float = 0.85
     block_frames: int = 3
+    # A wall of the map built of blocks a block's size and square (Context.block_wall): the renderer's blocks
+    # stand on the frame's own grid, or come and go on it, a wall's move with the picture. Where the scenario says
+    # its map has such a wall, a run of lattice frames is the wall when in at least this share of its frames the
+    # blocks were in the frame before, with what is round them, this far away or further (frames.lattice_moved,
+    # pixels of a frame 1920 wide: one pixel of the picture the block check reads): said, not judged. A lattice
+    # that stands, is new in its frame or came back a block along is judged as anywhere else.
+    block_wall_moved: float = 2.0
+    block_wall_share: float = 0.5
     # Black, white and one-colour frames, in play: how much of the frame, and
     # for how long. A fade between scenes is black for under two seconds; the
     # world missing behind the HUD (Black Ops III) stays.
@@ -97,6 +118,11 @@ class Thresholds:
     # starts later, or is still there at its end, is a fault.
     fade_in_lead: float = 2.0
     fade_in_seconds: float = 15.0
+    # Black Ops III's zombies: a player who only walks goes down, and the picture turns red 0.6 to 3.4 s before
+    # the log's line that the game ended (GameLog.game_over_at; five runs on the Thor and the Flip). From the
+    # player going down the view is the title's last-stand pass, then the Game Over screen, the After Action
+    # Report and the lobby: the single-frame checks remark there, as in a fight (`combat_from`), and do not judge.
+    down_lead: float = 3.5
     # Missing geometry: regions that had texture (a spread of 6 levels or
     # more inside the region) and from one frame to the next are one flat
     # colour (under 0.8: the encoder leaves 0.2 to 0.5 on a flat field),
@@ -160,6 +186,14 @@ class Context:
     combat_from: float = None
     # (from, to): loading screens and cutscenes the scenario knows of.
     exempt: tuple = ()
+    # Whether it rains where the scenario is: a drop close to the camera is a bar of one frame, not a fault
+    # (Thresholds.streak_wide).
+    rain: bool = False
+    # Whether the map shows a frame of another view now and then, as the PC build does (Thresholds.view_jump_share).
+    view_jumps: bool = False
+    # Whether the map has a wall of blocks of a block's size (Thresholds.block_wall_moved): a lattice that moves
+    # with the picture is the wall.
+    block_wall: bool = False
 
     def run_seconds(self, seconds):
         return seconds + self.offset
@@ -220,11 +254,19 @@ def whole_flicker(m, context, t):
     rows = [int(distinct[hit]) for hit in hits]
     if not rows:
         return []
-    severity = FAIL if len(rows) >= t.whole_flash_events else WARN
     levels = [float(step[hit - 1] * np.sign(rise[hit - 1])) for hit in hits]
-    return [Finding("flicker", severity, context.run_seconds(m.seconds[row]),
-                    f"the whole frame {'brighter' if level > 0 else 'darker'} by {abs(level):.1f} levels for one frame",
-                    frame=row) for row, level in zip(rows, levels)]
+    # A cut of a level's opening film (The Giant's) is one picture between two black ones: said, not judged.
+    cuts = []
+    for hit, row in zip(hits, rows):
+        start = context.run_seconds(m.seconds[row])
+        cuts.append(m.black[distinct[hit - 1]] >= t.black_share and m.black[distinct[hit + 1]] >= t.black_share
+                    and _opening_fade(context, t, start, start) is not None)
+    judged = [row for row, cut in zip(rows, cuts) if not cut]
+    severity = FAIL if len(judged) >= t.whole_flash_events else WARN
+    return [Finding("flicker", NOTE if cut else severity, context.run_seconds(m.seconds[row]),
+                    f"the whole frame {'brighter' if level > 0 else 'darker'} by {abs(level):.1f} levels for one frame"
+                    + (", between two black frames in the level's opening film: not judged" if cut else ""),
+                    frame=row) for row, level, cut in zip(rows, levels, cuts)]
 
 
 def _calm_and_combat(check, rows, m, context, events, weight, describe):
@@ -254,12 +296,47 @@ def local_flicker(m, context, t, whole_rows=()):
     rows = [int(row) for row in np.flatnonzero(m.flash >= need)
             if row not in whole and context.in_play(m.seconds[row])]
 
+    bars = []
+    if context.rain:
+        bars = [row for row in rows if m.flash_lit[row] and m.flash_wide[row] <= t.streak_wide
+                and m.flash_high[row] * 9 >= t.streak_aspect * m.flash_wide[row] * 16]
+        rows = [row for row in rows if row not in bars]
+
     def describe(group, worst):
         return (f"{len(group)} single-frame patch{'es' if len(group) > 1 else ''}, the largest "
                 f"{m.flash[worst] * 100:.1f}% of the frame at {m.flash_x[worst]:.2f},{m.flash_y[worst]:.2f}")
 
-    return _calm_and_combat("local-flicker", rows, m, context, t.local_flash_events,
-                            lambda row: m.flash[row], describe)
+    jumps = []
+    if context.view_jumps:
+        jumps = [row for row in rows if m.flash[row] >= t.view_jump_share]
+        rows = [row for row in rows if row not in jumps]
+    findings = _calm_and_combat("local-flicker", rows, m, context, t.local_flash_events,
+                                lambda row: m.flash[row], describe)
+    if bars:
+        worst = max(bars, key=lambda row: m.flash[row])
+        findings.append(Finding("local-flicker", NOTE, context.run_seconds(m.seconds[worst]),
+                                f"{len(bars)} bright upright bar{'s' if len(bars) > 1 else ''} where it rains, a drop "
+                                f"close to the camera, said and not judged: the largest {m.flash[worst] * 100:.1f}% of "
+                                f"the frame, {m.flash_wide[worst] * 100:.0f}% of its width and "
+                                f"{m.flash_high[worst] * 100:.0f}% of its height, at "
+                                f"{m.flash_x[worst]:.2f},{m.flash_y[worst]:.2f}", frame=worst,
+                                until=context.run_seconds(m.seconds[bars[-1]]), count=len(bars)))
+    if jumps:
+        worst = max(jumps, key=lambda row: m.flash[row])
+        findings.append(Finding("local-flicker", NOTE, context.run_seconds(m.seconds[worst]),
+                                f"{len(jumps)} frame{'s' if len(jumps) > 1 else ''} of another view (the whole picture, "
+                                f"the largest {m.flash[worst] * 100:.0f}%), which the PC build shows too: said and not "
+                                "judged", frame=worst, until=context.run_seconds(m.seconds[jumps[-1]]),
+                                count=len(jumps)))
+    return findings
+
+
+def _moves_with_the_picture(m, group, t):
+    """Whether a run of lattice frames is a wall of the map: in most of its frames (a repeated frame of the
+    recording says nothing) its blocks moved with what is round them since the frame before."""
+    rows = [row for row in group if not m.repeat[row]]
+    moved = sum(1 for row in rows if m.blocks_moved[row] >= t.block_wall_moved)
+    return bool(rows) and moved >= t.block_wall_share * len(rows)
 
 
 def blocks(m, context, t):
@@ -267,13 +344,18 @@ def blocks(m, context, t):
     rows = [int(row) for row in np.flatnonzero((m.blocks >= t.block_count) & (m.blocks_regular >= t.block_regular)
                                              & (m.blocks_side >= t.block_side_least) & (m.blocks_side <= t.block_side_most))
             if context.in_play(m.seconds[row])]
-    severity = FAIL if len(rows) >= t.block_frames else WARN
+    groups = _grouped(rows, m.seconds)
+    walls = [context.block_wall and _moves_with_the_picture(m, group, t) for group in groups]
+    judged = sum(len(group) for group, wall in zip(groups, walls) if not wall)
+    severity = FAIL if judged >= t.block_frames else WARN
     findings = []
-    for group in _grouped(rows, m.seconds):
+    for group, wall in zip(groups, walls):
         worst = max(group, key=lambda row: m.blocks[row])
+        text = f"a lattice of {int(m.blocks[worst])} blocks {int(m.blocks_side[worst])} px a side, in {len(group)} frames"
+        if wall:
+            text += ", moving with the picture: the map's own wall of blocks, not judged"
         findings.append(Finding(
-            "blocks", severity, context.run_seconds(m.seconds[worst]),
-            f"a lattice of {int(m.blocks[worst])} blocks {int(m.blocks_side[worst])} px a side, in {len(group)} frames",
+            "blocks", NOTE if wall else severity, context.run_seconds(m.seconds[worst]), text,
             frame=worst, until=context.run_seconds(m.seconds[group[-1]]), count=len(group)))
     return findings
 
@@ -412,9 +494,28 @@ def _game_over(log, seconds):
             "the Game Over screen and what follows it, not judged")
 
 
-def from_log(log, t, expect_driver=None, exempt=(), by_hand=False):
+def combat_start(combat_from, log, t):
+    """The second of the run from which single-frame flashes are remarked and not judged.
+
+    The scenario's own `combat_from`, or sooner: a zombies game that ended began with the player going down
+    (Thresholds.down_lead before the log's line), and what the screen shows from then is the last-stand view,
+    the Game Over screen, the After Action Report and the lobby."""
+    if log is None or log.game_over_at is None:
+        return combat_from
+    down = log.game_over_at - t.down_lead
+    return down if combat_from is None else min(combat_from, down)
+
+
+def from_log(log, t, expect_driver=None, exempt=(), by_hand=False, levels=0):
     """The checks the log alone answers: whether the run ended, its driver, stalls, pacing, pop-in."""
     findings = []
+    if levels and len(log.plays_from) < levels:
+        # A menu that waited for an input (a first run's Choose Specialist) keeps a scripted run in the lobby, whose
+        # frames count as play: the log says it only by the level never coming in.
+        findings.append(Finding("no-level", FAIL, 0.0,
+                                f"the run never reached its level: the log has {len(log.plays_from)} \"in play at\" "
+                                f"line{'s' if len(log.plays_from) != 1 else ''}, the scenario's level is line {levels}: "
+                                "a menu stopped the script"))
     if expect_driver and log.driver is not None:
         bundled = log.driver != "system"
         if (expect_driver == "bundled") != bundled:

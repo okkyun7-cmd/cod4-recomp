@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">الملف %1$s غير مكتمل: انسخه مجددًا من جهازك.</string>
     <string name="dlc_check_other_game">‏%1$s مخصص للعبة أخرى (%2$s)، وليس لهذه اللعبة.</string>
     <string name="dlc_check_other_kind">%1$s ليس حزمة خرائط أو تحديثًا لهذه اللعبة.</string>
+    <string name="dlc_check_wrong_update">%1$s هو تحديث اللعبة رقم %2$d، لكن هذا التطبيق يحتاج إلى تحديث اللعبة رقم %3$d (الملف المسمى %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s هو تحديث للعبة. هذه اللعبة لا تحتاج إلى أي تحديث: فهي تعمل بالقرص كما هو، فلا تضف التحديث.</string>
     <string name="dlc_check_not_a_package">%1$s ليس حزمة من القرص الصلب لجهاز ألعاب.</string>
     <string name="dlc_check_twice">‏%1$s موجود مرتين؛ سيتم استخدام النسخة الأحدث.</string>
+    <string name="dlc_unusable">‏%1$s مدرج في القائمة لكن تعذّر استخدامه: %2$s. انسخه مجددًا من جهازك.</string>
+    <string name="dlc_unusable_table">تعذّرت قراءة جدول ملفاته</string>
+    <string name="dlc_unusable_file">‏%1$s ينتهي بعد نهاية الحزمة</string>
     <string name="aw_install_disc_needed">تم إعداد قرص اللعبة. اختر الآن صورة القرص الثاني، قرص التثبيت: فاللعبة تحتاج ملفاته أيضًا.</string>
     <string name="aw_game_disc_needed">تم إعداد قرص التثبيت. اختر الآن صورة قرص اللعبة.</string>
     <string name="install_failed">لم يكتمل التثبيت:\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">كل إعداد من الإعداد المسبق على حدة: الدقة، وحد معدل الإطارات، وظلال الشمس، ومضاعِف العرض، والدقة الديناميكية، وبرنامج تشغيل الرسومات. تغيير أي منها يجعل الإعداد المسبق مخصصًا.</string>
     <string name="section_advanced">إعدادات الرسومات المتقدمة</string>
     <string name="advanced_intro">يمكن أيضًا تغيير الدقة وحد معدل الإطارات وظلال الشمس من قائمة اللعبة أثناء اللعب، ويسري التغيير فورًا. أما مضاعِف العرض والدقة الديناميكية وبرنامج تشغيل الرسومات فتسري عند تشغيل اللعبة في المرة التالية.</string>
+    <string name="advanced_intro_mali">يمكن أيضًا تغيير حد معدل الإطارات وظلال الشمس من قائمة اللعبة أثناء اللعب، ويسري التغيير فورًا. أما مقياس الدقة (وهو يحدد هنا حجم المشهد ثلاثي الأبعاد) ومضاعِف العرض والدقة الديناميكية وبرنامج تشغيل الرسومات فتسري عند تشغيل اللعبة في المرة التالية.</string>
     <string name="advanced_back">العودة إلى الرسومات</string>
     <string name="resolution">مقياس الدقة: %1$d%%</string>
     <string name="resolution_hint">نسبة بكسلات الشاشة التي تُنشأ بها الصورة، ثم تكبّرها الشاشة. النسبة من 60 إلى 75% i قريبة من صورة جهاز الألعاب الأصلية.</string>
+    <string name="resolution_mali">مقياس الدقة (مشهد ثلاثي الأبعاد): %1$d%%</string>
+    <string name="resolution_hint_mali">على شريحة الرسومات هذه (Mali) يحدد هذا الإعداد حجم المشهد ثلاثي الأبعاد وليس الصورة كلها: أقصى عرض يُرسم به المشهد. ما دمت لم تحرّك المنزلق يُرسم المشهد كما كان من قبل: كاملًا، ولا يصغر إلا عندما تتأخر شريحة الرسومات. والقيم الأقل تجعله يبدأ أصغر، حتى 35%. تبقى القوائم والواجهة (HUD) واضحة. يتطلب إعادة تشغيل اللعبة.</string>
     <string name="render_scale">مضاعف العرض: %1$dx</string>
     <string name="render_scale_hint">يرسم كل شيء بعرض وارتفاع أكبر مرتين أو ثلاثًا مما كان عليه جهاز الألعاب، لحواف أوضح، مقابل عمل أكبر لشريحة الرسومات بمرتين إلى أربع. يتطلب إعادة تشغيل اللعبة.</string>
     <string name="scene">الدقة الديناميكية: %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">ظلال الشمس تستهلك خُمس وقت الإطار أو أكثر. في التلقائي تظهر حيث حافظ نصف دقيقة من اللعب على معدل الإطارات بهامش مريح؛ والتشغيل يبقيها مع معدل إطارات أقل؛ والإيقاف لا يرسمها أبدًا.</string>
     <string name="small_gpu">وضع شريحة الرسوميات الصغيرة: %1$s</string>
     <string name="small_gpu_hint">للهواتف والأجهزة المحمولة ذات شريحة رسوميات صغيرة. ترسم اللعبة صورة أصغر، بما فيها القوائم وواجهة اللعب، ثم تكبّرها الشاشة: أنعم وأسرع. التلقائي يشغّله مع شريحة Mali ذات نواة أو نواتين. يسري عند تشغيل اللعبة في المرة القادمة.</string>
+    <string name="picture_shape">شكل الصورة: %1$s</string>
+    <string name="picture_shape_hint">16:9 هي صورة وحدة التحكم. 4:3 هو وضع اللعبة الخاص بنسبة 4:3: تُرتَّب قوائمها وواجهة اللعب وزاوية الرؤية لشاشة 4:3، وتُعرض الصورة بين شريطين أسودين على الجانبين (وتُمدَّد حتى الحواف عند تشغيل ملء الشاشة). يسري عند تشغيل اللعبة في المرة القادمة.</string>
     <string name="depth_of_field">عمق المجال: %1$s</string>
     <string name="depth_of_field_hint">تمويه اللعبة لما هو خارج التركيز، مثل ما يقع قربك عند التصويب عبر المنظار. الإيقاف يزيله: ميلي ثانية أو اثنتان من وقت معالج الرسوم لكل إطار حيث يستخدمه المشهد، وصورة أوضح.</string>
     <string name="menu_depth_of_field">عمق المجال</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">تدوير الهاتف يدير المنظر، إضافةً إلى ما يفعله إصبعك أو عصا وحدة التحكم: أفقيًا كما تدور إبرة البوصلة، ولأعلى ولأسفل بإمالة الحافة العلوية. في وضع أثناء التصويب، يعمل فقط طوال الضغط على زر التصويب.</string>
     <string name="gyro_sensitivity">حساسية الجيروسكوب: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">الجيروسكوب: عكس النظر لليمين واليسار</string>
+    <string name="invert_gyro_hint">يعكس يمين الجيروسكوب ويساره فقط، إضافةً إلى المفتاحين أعلاه (اللذين يعكسان الإصبع والجيروسكوب معًا). لجهاز يدير جيروسكوبه المنظر في الاتجاه الخاطئ أفقيًا: عند تدوير الجهاز إلى اليمين يتجه المنظر إلى اليسار بينما الأعلى والأسفل صحيحان، كما في Retroid Pocket Flip 2. متوقف افتراضيًا.</string>
     <string name="gyro_missing">لا يحتوي هذا الجهاز على جيروسكوب يمكن للتطبيق قراءته.</string>
     <string name="edit_controls_where">تُعدَّل لوحة التحكم على الشاشة داخل اللعبة: أوقف اللعبة مؤقتًا واختر «تعديل عناصر التحكم».</string>
     <string name="forget_install">نسيان الملفات المثبّتة</string>
@@ -412,12 +424,18 @@
     <string name="menu">القائمة</string>
     <string name="resume">متابعة</string>
     <string name="edit_controls">تعديل عناصر التحكم</string>
+    <string name="menu_button">زر القائمة</string>
+    <string name="menu_button_shown">ظاهر</string>
+    <string name="menu_button_hidden">مخفي</string>
+    <string name="menu_button_hint">الإيقاف يخفي زر القائمة في زاوية اللعبة العلوية. لفتح القائمة عندها اضغط ◀◀ و▶ معًا على الشاشة، أو Select وStart معًا على ذراع التحكم، أو استخدم زر الرجوع.</string>
+    <string name="menu_hidden_notice">القائمة مخفية. لفتحها اضغط ◀◀ و▶ معًا (Select + Start على ذراع التحكم) أو استخدم زر الرجوع.</string>
     <string name="edit_controls_short">تعديل</string>
     <string name="menu_graphics">الرسومات</string>
     <string name="menu_gamepad">وحدات التحكم الفعلية</string>
     <string name="menu_bots">البوتات في مبارياتي</string>
     <string name="menu_bots_none">لا شيء</string>
     <string name="menu_resolution">مقياس الدقة</string>
+    <string name="menu_resolution_mali">مقياس الدقة (مشهد ثلاثي الأبعاد)</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">زيادة الحدة</string>
     <string name="menu_fps_limit">حد معدل الإطارات</string>
@@ -471,6 +489,9 @@
     <string name="picture_wrong_title">هل الصورة غير سليمة؟</string>
     <string name="picture_noise">اللعبة تعمل، لكن الصورة تبدو منذ 20 ثانية كأنها تشويش.</string>
     <string name="picture_flat">اللعبة تعمل، لكن الشاشة بلون واحد منذ دقيقة.</string>
+    <string name="title_stopped_title">توقفت اللعبة</string>
+    <string name="title_stopped_message">توقفت اللعبة أثناء بدء تشغيلها: الشاشة بلون واحد منذ دقيقة، واللعبة نفسها لم تتقدم منذ %1$d ثانية. السبب ليس برنامج تشغيل الرسومات، ولن يفيد تغييره.\n\nشغّل اللعبة من جديد. إذا توقفت مرة أخرى فأرسل السجل.\n\nيرسل خيار مشاركة السجل ما يحتاجه الإبلاغ عن الخطأ.</string>
+    <string name="title_stopped_restart">التشغيل من جديد</string>
     <string name="picture_fine">الصورة سليمة</string>
     <string name="driver_share_label">استيراد كبرنامج تشغيل رسومات</string>
     <string name="import_driver_link">استيراد من رابط</string>
@@ -486,6 +507,7 @@
     <string name="driver_testing">جارٍ اختبار %1$s\u2026</string>
     <string name="driver_test_passed">نجح %1$s في الاختبار على هذا الهاتف وهو قيد الاستخدام.</string>
     <string name="driver_test_failed">فشل برنامج التشغيل هذا في الاختبار على هذا الهاتف ولم يُحدَّد:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">لم يكتمل اختبار برنامج التشغيل هذا على هذا الهاتف، وهذا لا يدل على شيء بخصوص برنامج التشغيل، ولم يُحدَّد:\n\n%1$s\n\nاختبره مرة أخرى، أو استخدمه على أي حال.</string>
     <string name="driver_use_anyway">استخدامه على أي حال</string>
     <string name="driver_status_good">شغّل اللعبة على هذا الهاتف</string>
     <string name="driver_status_ok">نجح في الاختبار على هذا الهاتف</string>
@@ -519,6 +541,12 @@
     <string name="stats_line">%1$.0f FPS   %2$d MB للخامات   %3$d×%4$d</string>
     <string name="run_channel">هناك لعبة قيد التشغيل</string>
     <string name="run_working">قيد التشغيل. الخروج من التطبيق لا يُنهي اللعبة.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">متوقفة مؤقتًا أثناء غيابك. افتح اللعبة للمتابعة.</string>
+    <string name="run_kept_host">تستمر مباراتك للاعبين الآخرين أثناء غيابك. تنتهي بعد %1$d دقيقة.</string>
+    <string name="run_kept_guest">ما زلت في المباراة أثناء غيابك. ستغادرها بعد %1$d دقيقة.</string>
+    <string name="run_ended">أُنهيت المباراة: لا يمكن إبقاؤها إلا لفترة محدودة أثناء غيابك. افتح اللعبة للمتابعة.</string>
+    <string name="run_end_match">إنهاء المباراة</string>
     <string name="edit_pick_one">المس عنصر تحكم لتحديده. اسحبه لتحريكه، واقرص لتغيير حجمه.</string>
     <string name="edit_selected">%1$s — اسحب للتحريك، وقرّب إصبعيك أو باعد بينهما لتغيير الحجم</string>
     <string name="edit_selected_fixed">%1$s — اسحب للتحريك</string>
@@ -562,6 +590,7 @@
     <string name="build_name_multiplayer">اللعب الجماعي</string>
     <string name="build_name_update">اللعب الجماعي مع تحديث اللعبة الخاص بك</string>
     <string name="build_update_missing">لم يعد تحديث اللعبة في مجلد DLC: أضفه مجددًا من إضافة محتوى DLC.</string>
+    <string name="build_update_hint">يحتاج هذا التطبيق إلى تحديث اللعبة رقم %1$d (الملف المسمى %2$s). إذا كان هو ما أضفته، فانسخه من جهاز الألعاب مرة أخرى: الملف التالف أو المقطوع يفشل بالطريقة نفسها.</string>
     <string name="build_step_prepare">جارٍ فك حزمة أدوات البناء: %1$d من %2$d ملف</string>
     <string name="build_step_toolchain">جارٍ تنزيل حزمة أدوات البناء: %1$d من %2$d MB</string>
     <string name="build_step_recompile">جارٍ إعادة ترجمة %1$s</string>
@@ -644,6 +673,8 @@
     <string name="setup_disc_incomplete">هذا %1$s، لكن جزءًا من القرص مفقود فيه (اللعب الجماعي). اختر ملف ‎.iso الكامل لقرصك.</string>
     <string name="setup_disc_version">هذا %1$s، لكن الملف التنفيذي فيه هو الإصدار %2$s بينما يدعم هذا التطبيق الإصدار %3$s (منطقة أخرى أو نسخة أخرى أو طبعة أخرى من القرص). اختر صورة القرص المدعوم.</string>
     <string name="setup_disc_version_found">هذا %1$s، لكن الملف التنفيذي فيه هو الإصدار %2$s، وهذا التطبيق لا يدعمه (منطقة أخرى أو نسخة أخرى أو طبعة أخرى من القرص).</string>
+    <string name="setup_disc_version_newer">هذا %1$s، لكن الملف التنفيذي فيه هو الإصدار %2$s، وهو بناء أحدث من الإصدار %3$s الذي يدعمه هذا التطبيق. أي طبعة لاحقة أو إعادة إصدار للقرص، أو صورة فيها تحديث اللعبة مدمج بالفعل. يقبل التطبيق فقط إصدار %4$s الذي صُنع منه، كما طُبع. اختر صورة ذلك القرص.</string>
+    <string name="setup_disc_version_older">هذا %1$s، لكن الملف التنفيذي فيه هو الإصدار %2$s، وهو بناء أقدم من الإصدار %3$s الذي يدعمه هذا التطبيق (طبعة مبكرة). يقبل التطبيق فقط إصدار %4$s الذي صُنع منه. اختر صورة ذلك القرص.</string>
     <string name="setup_disc_altered">هذا %1$s، لكن الملف %2$s الموجود فيه ليس هو الذي في القرص: تم تغييره أو تلفه عند إنشاء الصورة. أنشئ ملف ‎.iso من قرصك مرة أخرى.</string>
     <string name="setup_disc_permission">لم يعد Android يسمح لهذا التطبيق بقراءة %1$s: تم سحب إذن قراءته. اختر ملف ‎.iso من جديد.</string>
     <string name="setup_disc_unreadable">تعذّرت قراءة %1$s حتى النهاية (%2$s). ربما الملف تالف، أو تعطّلت البطاقة أو وحدة التخزين الموجود عليها. اختره من جديد، أو انسخه أولًا إلى مساحة تخزين الهاتف نفسه.</string>
@@ -664,10 +695,12 @@
     <string name="disc_check_hashing">جارٍ مقارنة ملف ‎.iso بالقرص المدعوم: %1$d%%</string>
     <string name="disc_check_same">ملف ‎.iso لديك مطابق تمامًا للقرص المدعوم (تم التحقق من SHA-256).</string>
     <string name="disc_check_differs">ملف ‎.iso لديك بحجم القرص المدعوم، لكن محتواه مختلف (SHA-256): قد يكون تالفًا، أو صورة لطبعة أخرى من القرص. إذا توقفت اللعبة بخطأ في قراءة القرص، فأنشئ ملف ‎.iso من جديد من قرصك الخاص.</string>
+    <string name="wrong_disc_lead">هذا ليس القرص المدعوم (%1$s). استخدم نسختك من ذلك الإصدار.</string>
+    <string name="wrong_disc_checking">ما زال الإعداد يقارن ملف ‎.iso لديك بالقرص المدعوم (%1$s)، لذا لا يستطيع بعد أن يحدد هل هذا هو السبب.</string>
     <string name="setup_build_heading">بناء اللعبة</string>
     <string name="setup_build_heading_update">إعادة بناء اللعبة</string>
-    <string name="setup_build_sentence">يقوم التطبيق الآن ببناء %1$s من قرصك، هنا على هذا الجهاز. تشمل الحملة واللعب الجماعي معًا. يستغرق ذلك عادةً من 3 إلى 15 دقيقة. إذا سألك Android عن الإشعارات، فاسمح بها: فهي تعرض مدى تقدّم البناء.</string>
-    <string name="setup_build_sentence_tools">يقوم التطبيق الآن ببناء %1$s من قرصك، هنا على هذا الجهاز. تشمل الحملة واللعب الجماعي معًا. يستغرق ذلك عادةً من 3 إلى 15 دقيقة.\n\nفي المرة الأولى، ينزّل التطبيق أدوات البناء (نحو 45 MB) ويسألك Android ثلاثة أشياء. الإشعارات: اضغط «السماح». تثبيت التطبيقات غير المعروفة: اضغط «الإعدادات»، وفعّل «السماح من هذا المصدر»، ثم عُد إلى هنا. تثبيت هذا التطبيق: اضغط «تثبيت».</string>
+    <string name="setup_build_sentence">يقوم التطبيق الآن ببناء %1$s من قرصك، هنا على هذا الجهاز. تشمل الحملة واللعب الجماعي معًا. يستغرق ذلك عادةً من 3 إلى 15 دقيقة على هاتف حديث، ومن 10 إلى 41 دقيقة على هاتف أبطأ مثل Skyth K56. إذا سألك Android عن الإشعارات، فاسمح بها: فهي تعرض مدى تقدّم البناء.</string>
+    <string name="setup_build_sentence_tools">يقوم التطبيق الآن ببناء %1$s من قرصك، هنا على هذا الجهاز. تشمل الحملة واللعب الجماعي معًا. يستغرق ذلك عادةً من 3 إلى 15 دقيقة على هاتف حديث، ومن 10 إلى 41 دقيقة على هاتف أبطأ مثل Skyth K56.\n\nفي المرة الأولى، ينزّل التطبيق أدوات البناء (نحو 45 MB) ويسألك Android ثلاثة أشياء. الإشعارات: اضغط «السماح». تثبيت التطبيقات غير المعروفة: اضغط «الإعدادات»، وفعّل «السماح من هذا المصدر»، ثم عُد إلى هنا. تثبيت هذا التطبيق: اضغط «تثبيت».</string>
     <string name="setup_build_sentence_update">يتطلب هذا التحديث للتطبيق بناء %1$s من قرصك من جديد. يستغرق ذلك بضع دقائق. ستبقى ملفات الحفظ والإعدادات كما هي.</string>
     <string name="setup_build_begin">بناء اللعبة</string>
     <string name="setup_build_running">جارٍ بناء %1$s من قرصك: الحملة واللعب الجماعي.</string>
@@ -689,6 +722,13 @@
     <string name="setup_build_download">تعذّر تنزيل أدوات البناء. تحقق من اتصالك بالإنترنت، ثم اضغط «إعادة المحاولة».</string>
     <string name="setup_build_tools_refused">لم يتم تثبيت أدوات البناء. اضغط على إعادة المحاولة. عندما يطلب Android ذلك، اضغط على الإعدادات وفعّل السماح من هذا المصدر إن طُلب، ثم ارجع إلى هنا واضغط على تثبيت.</string>
     <string name="setup_retry">إعادة المحاولة</string>
+    <string name="tools_stuck_title">أدوات البناء غير مثبتة</string>
+    <string name="tools_stuck_failed">لم يثبّت Android أدوات البناء (%1$s). في بعض الهواتف لا يظهر سؤال التثبيت أبدًا أو لا يمكن الرد عليه. لا توجد مشكلة في قرص اللعبة أو ملفاتك.</string>
+    <string name="tools_stuck_unanswered">سؤال Android عن تثبيت أدوات البناء ينتظر ردك منذ فترة. في بعض الهواتف لا يظهر أبدًا أو لا يمكن الرد عليه. لا توجد مشكلة في قرص اللعبة أو ملفاتك.</string>
+    <string name="tools_try_again">إعادة المحاولة</string>
+    <string name="tools_open_install_settings">فتح إعدادات التثبيت</string>
+    <string name="tools_install_by_hand">التثبيت يدويًا</string>
+    <string name="tools_by_hand_steps">1. اضغط «التثبيت يدويًا»: يحمّل المتصفح الملف recomp-toolchain.apk.\n2. افتح الملف الذي تم تنزيله واضغط «تثبيت»، ثم عُد إلى هنا: يتابع البناء من تلقاء نفسه.</string>
     <string name="setup_share_log">مشاركة السجل</string>
     <string name="build_notice_title">جارٍ بناء اللعبة</string>
     <string name="build_done_notice">تم بناء اللعبة. اضغط للعب.</string>
@@ -750,7 +790,8 @@
     <string name="hud_lan">اللاعبون المرصودون على الشبكة المحلية: %1$d</string>
     <string name="console_title">أمر وحدة التحكم</string>
     <string name="console_run">تشغيل</string>
-    <string name="console_hint">مثال: god، give all، cg_fov 85، cg_drawFPS 1…</string>
+    <string name="console_hint">مثال: god، give all، cg_fov 85…</string>
+    <string name="console_hint_no_cheats">مثال: cg_fov 85…</string>
     <string name="console_fov_wide">رؤية واسعة (85°)</string>
     <string name="console_fov_default">الرؤية الافتراضية (65°)</string>
     <string name="console_show_fps">إظهار FPS</string>
@@ -777,4 +818,16 @@
     <string name="driver_rescue_keep">الإبقاء على برنامجي</string>
     <string name="status_disc_not_set">تعمل %1$s من ملف .iso الخاص بها، ولا يوجد ملف محدد: مجلد اللعبة يحتوي على الملفات التنفيذية فقط، ولم يُعثر على ملف .iso في مكانه السابق ولا في Download. اختره من جديد؛ ستبقى حفظاتك.</string>
     <string name="choose_disc_image">اختيار ملف .iso</string>
+    <string name="notice_preparing_graphics">جارٍ تجهيز الرسومات لهذا المستوى (عند أول زيارة فقط)…</string>
+    <string name="driver_gate_title">برنامج تشغيل الرسومات في هذا الهاتف لا يستطيع تشغيل اللعبة بعد</string>
+    <string name="driver_gate_message">رسم التطبيق صورة اختبار صغيرة باستخدام برنامج تشغيل الرسومات في هذا الهاتف، وكانت النتيجة خاطئة (%1$s).\n\nعلى الأرجح ستعرض اللعبة شاشة سوداء أو جزءًا فقط من صورتها. المشكلة في برنامج تشغيل شريحة الرسومات في الهاتف، وليست من فعلك (%2$s).\n\nاضغط على «مشاركة السجل» وأرسله إلينا حتى نتمكن من جعل اللعبة تعمل على هذه الشريحة. ما زال بإمكانك تجربة اللعبة كما هي.</string>
+    <string name="driver_gate_try">جرّب على أي حال</string>
+    <string name="driver_checking">جارٍ فحص برنامج تشغيل الرسومات في هذا الهاتف…</string>
+    <string name="graphics_check_title">لا يمكن لهذا الهاتف تشغيل اللعبة</string>
+    <string name="graphics_check_message">لا يمكن لأي إعداد ولا لأي برنامج تشغيل رسومات آخر إضافة ما يحتاجه مُصيِّر اللعبة هنا. تحتاج الألعاب إلى Snapdragon 865 أو أفضل، أو Mali-G57 أو أحدث.\n\nشريحة الرسومات: %1$s\nبرنامج التشغيل: %2$s\nالمفقود: %3$s\n\nإذا كنت تعتقد أن هذا خطأ، فاضغط «المتابعة على أي حال».</string>
+    <string name="graphics_check_continue">المتابعة على أي حال</string>
+    <string name="device_lost_message">برنامج تشغيل الرسومات %1$s فقد شريحة الرسومات.\nاختر برنامج تشغيل آخر، أو برنامج الهاتف المدمج: المساعدة والإعدادات › برنامج تشغيل الرسومات.\n\nأُغلقت اللعبة لأن برنامج التشغيل أعاد ضبط الشريحة أثناء رسم اللعبة، ولم يعد بالإمكان إكمال أي شيء أُرسل إليها بعد ذلك. هذا ليس برنامج التشغيل المدمج في الهاتف؛ وقد يتصرف برنامج آخر بشكل مختلف.</string>
+    <string name="device_lost_message_own">أُغلقت اللعبة لأن برنامج تشغيل الرسومات فقد شريحة الرسومات: أعاد برنامج التشغيل ضبط الشريحة أثناء رسم اللعبة، ولم يعد بالإمكان إكمال أي شيء أُرسل إليها بعد ذلك.\n\nبرنامج التشغيل المستخدم كان برنامج التشغيل المدمج في الهاتف.</string>
+    <string name="driver_status_lost">فقد شريحة الرسومات في لعبة على هذا الهاتف</string>
+    <string name="driver_status_lost_times">فقد شريحة الرسومات في لعبة على هذا الهاتف (×%1$d)</string>
 </resources>

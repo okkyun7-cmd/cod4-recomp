@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s ist unvollständig: Kopiere es erneut von deiner Konsole.</string>
     <string name="dlc_check_other_game">%1$s gehört zu einem anderen Spiel (%2$s), nicht zu diesem.</string>
     <string name="dlc_check_other_kind">%1$s ist kein Kartenpaket und kein Titel-Update dieses Spiels.</string>
+    <string name="dlc_check_wrong_update">%1$s ist Titel-Update %2$d, aber diese App braucht Titel-Update %3$d (die Datei mit dem Namen %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s ist ein Titel-Update. Dieses Spiel braucht keines: Es nutzt die Disc, wie sie ist. Lass das Update weg.</string>
     <string name="dlc_check_not_a_package">%1$s ist kein Paket von der Festplatte einer Konsole.</string>
     <string name="dlc_check_twice">%1$s ist doppelt vorhanden; die neuere Kopie wird verwendet.</string>
+    <string name="dlc_unusable">%1$s ist aufgeführt, konnte aber nicht verwendet werden: %2$s. Kopiere es erneut von deiner Konsole.</string>
+    <string name="dlc_unusable_table">seine Dateitabelle kann nicht gelesen werden</string>
+    <string name="dlc_unusable_file">%1$s reicht über das Ende des Pakets hinaus</string>
     <string name="aw_install_disc_needed">Die Spieldisc ist eingerichtet. Wähle jetzt das Image der zweiten Disc, der Installationsdisc: Das Spiel braucht auch deren Dateien.</string>
     <string name="aw_game_disc_needed">Die Installationsdisc ist eingerichtet. Wähle jetzt das Image der Spieldisc.</string>
     <string name="install_failed">Die Installation wurde nicht abgeschlossen:\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">Jede Einstellung einer Voreinstellung einzeln: Auflösung, Bildratenlimit, Sonnenschatten, Render-Faktor, dynamische Auflösung und Grafiktreiber. Änderst du eine, wird die Voreinstellung zu Benutzerdefiniert.</string>
     <string name="section_advanced">Erweiterte Grafik</string>
     <string name="advanced_intro">Auflösung, Bildratenlimit und Sonnenschatten kannst du auch beim Spielen im Menü des Spiels ändern; sie wirken sofort. Render-Faktor, dynamische Auflösung und Grafiktreiber wirken beim nächsten Spielstart.</string>
+    <string name="advanced_intro_mali">Bildratenlimit und Sonnenschatten kannst du auch beim Spielen im Menü des Spiels ändern; sie wirken sofort. Auflösungsskalierung (sie bestimmt bei diesem Chip die Größe der 3D-Szene), Render-Faktor, dynamische Auflösung und Grafiktreiber wirken beim nächsten Spielstart.</string>
     <string name="advanced_back">Zurück zur Grafik</string>
     <string name="resolution">Auflösungsskalierung: %1$d%%</string>
     <string name="resolution_hint">Der Anteil der Bildschirmpixel, in dem das Bild berechnet wird; der Bildschirm vergrößert es. 60 bis 75% ist nah am Bild der Konsole.</string>
+    <string name="resolution_mali">Auflösungsskalierung (3D-Szene): %1$d%%</string>
+    <string name="resolution_hint_mali">Bei diesem Grafikchip (einer Mali) bestimmt dieser Wert die Größe der 3D-Szene und nicht die des ganzen Bildes: die größte Breite, in der die Szene gezeichnet wird. Solange du den Regler nicht bewegst, wird die Szene wie bisher gezeichnet: ganz, und nur kleiner, solange der Grafikchip nicht hinterherkommt. Niedrigere Werte starten sie kleiner, bis hinunter zu 35%. Menüs und HUD bleiben scharf. Erfordert einen Neustart des Spiels.</string>
     <string name="render_scale">Render-Multiplikator: %1$dx</string>
     <string name="render_scale_hint">Zeichnet alles zwei- oder dreimal so breit und hoch wie die Konsole, für schärfere Kanten, bei zwei- bis vierfacher Arbeit für den Grafikchip. Erfordert einen Neustart des Spiels.</string>
     <string name="scene">Dynamische Auflösung: %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">Die Schatten der Sonne kosten ein Fünftel eines Frames oder mehr. Auto zeigt sie, wenn eine halbe Minute Spielzeit die Bildrate mit Reserve gehalten hat; An behält sie bei niedrigerer Bildrate; Aus zeichnet sie nie.</string>
     <string name="small_gpu">Modus für kleine Grafikchips: %1$s</string>
     <string name="small_gpu_hint">Für Handys und Handhelds mit kleinem Grafikchip. Das Spiel zeichnet ein kleineres Bild, Menüs und HUD eingeschlossen, und der Bildschirm vergrößert es: weicher und schneller. Auto schaltet es bei einem Mali-Chip mit einem oder zwei Kernen ein. Es gilt ab dem nächsten Start des Spiels.</string>
+    <string name="picture_shape">Bildformat: %1$s</string>
+    <string name="picture_shape_hint">16:9 ist das Bild der Konsole. 4:3 ist der eigene 4:3-Modus des Spiels: Menüs, HUD und Sichtfeld sind für einen 4:3-Bildschirm ausgelegt, und das Bild erscheint zwischen schwarzen Balken an den Seiten (bis zu den Rändern gedehnt, wenn Bildschirm füllen an ist). Es gilt ab dem nächsten Start des Spiels.</string>
     <string name="depth_of_field">Schärfentiefe: %1$s</string>
     <string name="depth_of_field_hint">Die Unschärfe des Spiels für alles außerhalb des Fokus, etwa für das, was beim Zielen durchs Visier nahe vor dir liegt. Aus entfernt sie: ein bis zwei Millisekunden Grafikchip-Zeit pro Frame, wo eine Szene sie nutzt, und ein schärferes Bild.</string>
     <string name="menu_depth_of_field">Schärfentiefe</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">Das Drehen des Handys dreht die Ansicht, zusätzlich zu deinem Finger oder dem Stick eines Controllers: seitlich wie eine Kompassnadel, hoch und runter durch Kippen der Oberkante. Bei Beim Zielen nur, solange Zielen gehalten wird.</string>
     <string name="gyro_sensitivity">Gyro-Empfindlichkeit: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Gyroskop: Blick nach links/rechts umkehren</string>
+    <string name="invert_gyro_hint">Kehrt nur links und rechts beim Gyroskop um, zusätzlich zu den beiden Schaltern oben (die den Finger und das Gyroskop gemeinsam umkehren). Für eine Konsole, deren Gyroskop die Ansicht seitlich falsch herum dreht: Dreht man die Konsole nach rechts, geht die Ansicht nach links, während oben und unten stimmen, wie beim Retroid Pocket Flip 2. Standardmäßig aus.</string>
     <string name="gyro_missing">Dieses Gerät hat kein Gyroskop, das die App auslesen kann.</string>
     <string name="edit_controls_where">Das Bildschirm-Gamepad wird im Spiel bearbeitet: pausiere und wähle „Steuerung bearbeiten“.</string>
     <string name="forget_install">Installierte Dateien vergessen</string>
@@ -408,12 +420,18 @@
     <string name="menu">Menü</string>
     <string name="resume">Weiterspielen</string>
     <string name="edit_controls">Steuerung bearbeiten</string>
+    <string name="menu_button">Menü-Taste</string>
+    <string name="menu_button_shown">Angezeigt</string>
+    <string name="menu_button_hidden">Ausgeblendet</string>
+    <string name="menu_button_hint">Aus blendet die Menü-Taste oben rechts im Spiel aus. Das Menü öffnet sich dann mit ◀◀ und ▶ zusammen auf dem Bildschirm, mit Select und Start zusammen am Controller oder mit Zurück.</string>
+    <string name="menu_hidden_notice">Menü ausgeblendet. Zum Öffnen ◀◀ und ▶ zusammen drücken (am Controller Select + Start) oder Zurück verwenden.</string>
     <string name="edit_controls_short">Bearbeiten</string>
     <string name="menu_graphics">Grafik</string>
     <string name="menu_gamepad">Physische Controller</string>
     <string name="menu_bots">Bots in meinen Matches</string>
     <string name="menu_bots_none">Keine</string>
     <string name="menu_resolution">Auflösungsskalierung</string>
+    <string name="menu_resolution_mali">Auflösungsskalierung (3D-Szene)</string>
     <string name="menu_percent">%1$d %%</string>
     <string name="menu_sharpening">Schärfung</string>
     <string name="menu_fps_limit">Bildratenlimit</string>
@@ -467,6 +485,9 @@
     <string name="picture_wrong_title">Stimmt das Bild nicht?</string>
     <string name="picture_noise">Das Spiel läuft, aber seit 20 Sekunden sieht das Bild wie Rauschen aus.</string>
     <string name="picture_flat">Das Spiel läuft, aber seit einer Minute ist der Bildschirm einfarbig.</string>
+    <string name="title_stopped_title">Das Spiel ist stehen geblieben</string>
+    <string name="title_stopped_message">Das Spiel ist beim Starten stehen geblieben: Seit einer Minute ist der Bildschirm einfarbig, und das Spiel selbst ist seit %1$d Sekunden nicht weitergekommen. Das liegt nicht am Grafiktreiber, ein anderer Treiber hilft hier nicht.\n\nStarte das Spiel neu. Wenn es wieder stehen bleibt, schick das Log.\n\nLog teilen sendet alles, was ein Fehlerbericht braucht.</string>
+    <string name="title_stopped_restart">Neu starten</string>
     <string name="picture_fine">Das Bild ist in Ordnung</string>
     <string name="driver_share_label">Als Grafiktreiber importieren</string>
     <string name="import_driver_link">Über einen Link importieren</string>
@@ -482,6 +503,7 @@
     <string name="driver_testing">%1$s wird getestet\u2026</string>
     <string name="driver_test_passed">%1$s hat den Test auf diesem Handy bestanden und wird verwendet.</string>
     <string name="driver_test_failed">Dieser Treiber hat den Test auf diesem Handy nicht bestanden und wurde nicht ausgewählt:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Der Test dieses Treibers wurde auf diesem Handy nicht abgeschlossen. Das sagt nichts über den Treiber aus, und er wurde nicht ausgewählt:\n\n%1$s\n\nNoch einmal testen oder trotzdem verwenden.</string>
     <string name="driver_use_anyway">Trotzdem verwenden</string>
     <string name="driver_status_good">Hat das Spiel auf diesem Handy dargestellt</string>
     <string name="driver_status_ok">Hat den Test auf diesem Handy bestanden</string>
@@ -515,6 +537,12 @@
     <string name="stats_line">%1$.0f FPS   %2$d MB Texturen   %3$d×%4$d</string>
     <string name="run_channel">Ein Spiel läuft</string>
     <string name="run_working">Läuft. Wenn du die App verlässt, wird das Spiel nicht beendet.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">Pausiert, solange du weg bist. Öffne das Spiel, um weiterzumachen.</string>
+    <string name="run_kept_host">Dein Match läuft für die anderen Spieler weiter, solange du weg bist. Es endet in %1$d Min.</string>
+    <string name="run_kept_guest">Du bist weiter im Match, solange du weg bist. Du verlässt es in %1$d Min.</string>
+    <string name="run_ended">Das Match wurde beendet: Es lässt sich nur begrenzt halten, solange du weg bist. Öffne das Spiel, um weiterzumachen.</string>
+    <string name="run_end_match">Match beenden</string>
     <string name="edit_pick_one">Tippe ein Steuerelement an, um es auszuwählen. Ziehen zum Verschieben, mit zwei Fingern zum Ändern der Größe.</string>
     <string name="edit_selected">%1$s – ziehen zum Verschieben, zwei Finger zum Skalieren</string>
     <string name="edit_selected_fixed">%1$s – ziehen zum Verschieben</string>
@@ -558,6 +586,7 @@
     <string name="build_name_multiplayer">Mehrspieler</string>
     <string name="build_name_update">Mehrspieler mit deinem Titel-Update</string>
     <string name="build_update_missing">Das Titel-Update ist nicht mehr im DLC-Ordner: Füge es unter „DLC hinzufügen“ erneut hinzu.</string>
+    <string name="build_update_hint">Diese App braucht Titel-Update %1$d (die Datei mit dem Namen %2$s). Falls du genau dieses hinzugefügt hast, kopiere es noch einmal von der Konsole: Eine beschädigte oder abgeschnittene Datei scheitert genauso.</string>
     <string name="build_step_prepare">Toolchain wird entpackt: %1$d von %2$d Dateien</string>
     <string name="build_step_toolchain">Toolchain-Paket wird heruntergeladen: %1$d von %2$d MB</string>
     <string name="build_step_recompile">%1$s wird rekompiliert</string>
@@ -640,6 +669,8 @@
     <string name="setup_disc_incomplete">Das ist %1$s, aber ein Teil der Disc fehlt (der Mehrspieler). Wähle die vollständige .iso-Datei deiner Disc aus.</string>
     <string name="setup_disc_version">Das ist %1$s, aber die Programmdatei darauf hat die Version %2$s, und diese App unterstützt Version %3$s (andere Region, andere Edition oder andere Pressung der Disc). Wähle ein Image der unterstützten Disc.</string>
     <string name="setup_disc_version_found">Das ist %1$s, aber die Programmdatei darauf hat die Version %2$s, die diese App nicht unterstützt (andere Region, andere Edition oder andere Pressung der Disc).</string>
+    <string name="setup_disc_version_newer">Das ist %1$s, aber die Programmdatei darauf hat die Version %2$s, einen neueren Stand als Version %3$s, die diese App unterstützt. Das ist eine spätere Pressung oder Neuauflage der Disc oder ein Abbild, in das schon ein Titel-Update eingearbeitet ist. Die App nimmt nur die Ausgabe %4$s, für die sie gemacht wurde, so wie sie gepresst wurde. Wähle ein Abbild dieser Disc.</string>
+    <string name="setup_disc_version_older">Das ist %1$s, aber die Programmdatei darauf hat die Version %2$s, einen älteren Stand als Version %3$s, die diese App unterstützt (eine frühe Pressung). Die App nimmt nur die Ausgabe %4$s, für die sie gemacht wurde. Wähle ein Abbild dieser Disc.</string>
     <string name="setup_disc_altered">Das ist %1$s, aber %2$s darauf ist nicht die der Disc: Die Datei wurde beim Erstellen des Images verändert oder beschädigt. Erstelle die .iso-Datei noch einmal von deiner Disc.</string>
     <string name="setup_disc_permission">Android erlaubt dieser App nicht mehr, %1$s zu lesen: Die Leseberechtigung wurde zurückgenommen. Wähle die .iso-Datei erneut aus.</string>
     <string name="setup_disc_unreadable">%1$s konnte nicht bis zum Ende gelesen werden (%2$s). Die Datei ist vielleicht beschädigt, oder die Karte oder das Laufwerk, auf dem sie liegt, ist ausgefallen. Wähle sie erneut aus oder kopiere sie zuerst in den eigenen Speicher des Telefons.</string>
@@ -660,10 +691,12 @@
     <string name="disc_check_hashing">Deine .iso-Datei wird mit der unterstützten Disc verglichen: %1$d %%</string>
     <string name="disc_check_same">Deine .iso-Datei ist identisch mit der unterstützten Disc (SHA-256 geprüft).</string>
     <string name="disc_check_differs">Deine .iso-Datei hat die Größe der unterstützten Disc, aber ihr Inhalt weicht ab (SHA-256): Sie ist vielleicht beschädigt oder ein Image einer anderen Pressung. Bricht das Spiel mit einem Disc-Lesefehler ab, erstelle die .iso-Datei noch einmal von deiner eigenen Disc.</string>
+    <string name="wrong_disc_lead">Das ist nicht die unterstützte Disc (%1$s). Verwende deine Kopie dieser Version.</string>
+    <string name="wrong_disc_checking">Die Einrichtung vergleicht deine .iso-Datei noch mit der unterstützten Disc (%1$s) und kann deshalb noch nicht sagen, ob das die Ursache ist.</string>
     <string name="setup_build_heading">Spiel erstellen</string>
     <string name="setup_build_heading_update">Spiel erneut erstellen</string>
-    <string name="setup_build_sentence">Die App erstellt jetzt %1$s aus deiner Disc, direkt hier auf diesem Gerät. Kampagne und Mehrspieler sind beide enthalten. Das dauert meist 3 bis 15 Minuten. Wenn Android nach Benachrichtigungen fragt, erlaube sie: Sie zeigen den Fortschritt an.</string>
-    <string name="setup_build_sentence_tools">Die App erstellt jetzt %1$s aus deiner Disc, direkt hier auf diesem Gerät. Kampagne und Mehrspieler sind beide enthalten. Das dauert meist 3 bis 15 Minuten.\n\nBeim ersten Mal lädt die App ihre Build-Tools herunter (ca. 45 MB) und Android fragt drei Dinge. Benachrichtigungen: Tippe auf „Zulassen“. Installation unbekannter Apps: Tippe auf „Einstellungen“, aktiviere „Dieser Quelle vertrauen“ und komm dann hierher zurück. Diese App installieren: Tippe auf „Installieren“.</string>
+    <string name="setup_build_sentence">Die App erstellt jetzt %1$s aus deiner Disc, direkt hier auf diesem Gerät. Kampagne und Mehrspieler sind beide enthalten. Das dauert meist 3 bis 15 Minuten auf einem aktuellen Handy und 10 bis 41 auf einem langsameren wie dem Skyth K56. Wenn Android nach Benachrichtigungen fragt, erlaube sie: Sie zeigen den Fortschritt an.</string>
+    <string name="setup_build_sentence_tools">Die App erstellt jetzt %1$s aus deiner Disc, direkt hier auf diesem Gerät. Kampagne und Mehrspieler sind beide enthalten. Das dauert meist 3 bis 15 Minuten auf einem aktuellen Handy und 10 bis 41 auf einem langsameren wie dem Skyth K56.\n\nBeim ersten Mal lädt die App ihre Build-Tools herunter (ca. 45 MB) und Android fragt drei Dinge. Benachrichtigungen: Tippe auf „Zulassen“. Installation unbekannter Apps: Tippe auf „Einstellungen“, aktiviere „Dieser Quelle vertrauen“ und komm dann hierher zurück. Diese App installieren: Tippe auf „Installieren“.</string>
     <string name="setup_build_sentence_update">Nach diesem App-Update muss %1$s neu aus deiner Disc erstellt werden. Das dauert ein paar Minuten. Deine Spielstände und Einstellungen bleiben erhalten.</string>
     <string name="setup_build_begin">SPIEL ERSTELLEN</string>
     <string name="setup_build_running">%1$s wird aus deiner Disc erstellt: Kampagne und Mehrspieler.</string>
@@ -685,6 +718,13 @@
     <string name="setup_build_download">Die Build-Tools konnten nicht heruntergeladen werden. Prüfe deine Internetverbindung und tippe dann auf „Erneut versuchen“.</string>
     <string name="setup_build_tools_refused">Die Build-Tools wurden nicht installiert. Tippe auf Erneut versuchen. Wenn Android fragt, tippe auf Einstellungen und aktiviere bei Bedarf „Dieser Quelle vertrauen“, komm hierher zurück und tippe dann auf Installieren.</string>
     <string name="setup_retry">ERNEUT VERSUCHEN</string>
+    <string name="tools_stuck_title">Die Build-Tools sind nicht installiert</string>
+    <string name="tools_stuck_failed">Android hat die Build-Tools nicht installiert (%1$s). Auf manchen Handys erscheint die Installationsfrage nie oder lässt sich nicht beantworten. An deiner Disc und deinen Dateien liegt es nicht.</string>
+    <string name="tools_stuck_unanswered">Die Frage von Android zur Installation der Build-Tools wartet schon eine Weile auf deine Antwort. Auf manchen Handys erscheint sie nie oder lässt sich nicht beantworten. An deiner Disc und deinen Dateien liegt es nicht.</string>
+    <string name="tools_try_again">ERNEUT VERSUCHEN</string>
+    <string name="tools_open_install_settings">Installationseinstellungen öffnen</string>
+    <string name="tools_install_by_hand">Von Hand installieren</string>
+    <string name="tools_by_hand_steps">1. Tippe auf „Von Hand installieren“: Dein Browser lädt recomp-toolchain.apk herunter.\n2. Öffne die heruntergeladene Datei und tippe auf „Installieren“, dann komm hierher zurück: Der Build läuft von selbst weiter.</string>
     <string name="setup_share_log">Log teilen</string>
     <string name="build_notice_title">Spiel wird erstellt</string>
     <string name="build_done_notice">Das Spiel ist erstellt. Tippe zum Spielen.</string>
@@ -746,7 +786,8 @@
     <string name="hud_lan">Spieler im lokalen Netzwerk gefunden: %1$d</string>
     <string name="console_title">Konsolenbefehl</string>
     <string name="console_run">Ausführen</string>
-    <string name="console_hint">z. B. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">z. B. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">z. B. cg_fov 85…</string>
     <string name="console_fov_wide">Weite Sicht (85°)</string>
     <string name="console_fov_default">Standardsicht (65°)</string>
     <string name="console_show_fps">FPS anzeigen</string>
@@ -773,4 +814,16 @@
     <string name="driver_rescue_keep">Meinen behalten</string>
     <string name="status_disc_not_set">%1$s läuft von seiner .iso-Datei, und keine ist eingestellt: Der Spielordner enthält nur die ausführbaren Dateien, und die .iso-Datei wurde weder am alten Ort noch in Download gefunden. Wähle sie erneut aus; deine Spielstände bleiben erhalten.</string>
     <string name="choose_disc_image">.iso-Datei wählen</string>
+    <string name="notice_preparing_graphics">Grafik für dieses Level wird vorbereitet (nur beim ersten Besuch) …</string>
+    <string name="driver_gate_title">Der Grafiktreiber dieses Handys kann das Spiel noch nicht ausführen</string>
+    <string name="driver_gate_message">Die App hat mit dem Grafiktreiber dieses Handys ein kleines Testbild gezeichnet, und es ist falsch herausgekommen (%1$s).\n\nDas Spiel würde höchstwahrscheinlich einen schwarzen Bildschirm oder nur einen Teil seines Bildes zeigen. Schuld ist der Treiber des Grafikchips im Handy, nicht etwas, das du getan hast (%2$s).\n\nTippe auf „Log teilen“ und schick es uns, damit das Spiel auf diesem Chip zum Laufen gebracht werden kann. Du kannst das Spiel trotzdem so versuchen.</string>
+    <string name="driver_gate_try">Trotzdem versuchen</string>
+    <string name="driver_checking">Der Grafiktreiber dieses Handys wird geprüft…</string>
+    <string name="graphics_check_title">Dieses Handy kann das Spiel nicht ausführen</string>
+    <string name="graphics_check_message">Keine Einstellung und kein anderer Grafiktreiber kann nachliefern, was der Renderer des Spiels hier braucht. Die Spiele brauchen einen Snapdragon 865 oder besser oder eine Mali-G57 oder neuer.\n\nGrafikchip: %1$s\nTreiber: %2$s\nFehlt: %3$s\n\nWenn du glaubst, dass das nicht stimmt, tippe auf „Trotzdem fortfahren“.</string>
+    <string name="graphics_check_continue">Trotzdem fortfahren</string>
+    <string name="device_lost_message">Der Treiber %1$s hat den Grafikchip verloren.\nWähle einen anderen Treiber oder den des Handys: Hilfe und Einstellungen › Grafiktreiber.\n\nDas Spiel wurde beendet, weil der Treiber den Chip zurückgesetzt hat, während das Spiel zeichnete, und nichts, was danach an ihn geschickt wurde, konnte noch fertig werden. Das ist nicht der eigene Treiber des Handys; ein anderer verhält sich vielleicht anders.</string>
+    <string name="device_lost_message_own">Das Spiel wurde beendet, weil der Grafiktreiber den Grafikchip verloren hat: Der Treiber hat den Chip zurückgesetzt, während das Spiel zeichnete, und nichts, was danach an ihn geschickt wurde, konnte noch fertig werden.\n\nVerwendet wurde der eigene Treiber des Handys.</string>
+    <string name="driver_status_lost">In einem Spiel auf diesem Handy den Grafikchip verloren</string>
+    <string name="driver_status_lost_times">In einem Spiel auf diesem Handy den Grafikchip verloren (×%1$d)</string>
 </resources>

@@ -38,6 +38,7 @@ namespace kernel
         uint32_t lastSignalerLr = 0;
         uint32_t setCounter = 0;
         uint32_t resetCounter = 0;
+        uint32_t keptCounter = 0;   // an event's: WakesKept, below
     };
 
     struct WaitBlock;
@@ -63,6 +64,11 @@ namespace kernel
         bool Signalled(uintptr_t) const override { return signalled; }
         void Satisfy(uintptr_t) override;
         // Return the previous state. Take the dispatcher lock themselves.
+        // Where a set lets go (SetLetsGo, below) the threads that wait for
+        // the event at that moment are let go by it there and then, as the
+        // console's kernel does: every one of them, or the first for an
+        // event that resets itself, which is then not left set. A thread
+        // waiting for all of several objects looks again either way.
         bool Set(const char* thread = nullptr, uint32_t lr = 0);
         bool Reset(const char* thread = nullptr, uint32_t lr = 0);
         // Lets go the threads waiting on it at this moment (one, for an event
@@ -116,17 +122,32 @@ namespace kernel
     uint32_t Wait(Dispatcher* const* objects, uint32_t count, bool all,
                   const int64_t* timeout100ns);
 
+    // Whether an event's set lets go the threads that wait for it at the
+    // set itself, or leaves them to look at the event when they next run:
+    // the title's (T_SET_LETS_GO in title.h), or what MW2_SET_LETS_GO says.
+    bool SetLetsGo();
+
+    // The waits so far that an event's set ended though the event was reset
+    // before the waiting thread had run: each a wake-up that a look at the
+    // event's state would have lost. kernel::ReportWakesKept writes it,
+    // and the events it was.
+    uint32_t WakesKept();
+
     // The processor to whoever is ready for it; a thread that yields again
     // within 50 us sleeps instead (T_YIELD_SLEEP_US, MW2_YIELD_SLEEP_US).
     void Yield();
 
-    // The app is not in front (Android): a title's thread that waited and
-    // ran out of time, slept or yielded is held here until it is. With the
+    // The game is away (runtime/away.h: an Android app not in front, or a
+    // desktop test's MW2_PAUSE_AT): a title's thread that waited, however the
+    // wait ended, slept or yielded is held here until it is back. With the
     // frame loop held at VdSwap, the threads that poll for it would spin on:
     // a title's main thread polled its renderer's event with no timeout at
-    // a whole core (android::WaitWhilePaused). A game with other players in
-    // it is not held (android::OnlineWithOthers). Elsewhere, and in the
-    // desktop game, it returns at once.
+    // a whole core (away::WaitWhilePaused); and one that waits for a timer
+    // of its own that is signalled every 10 ms never runs out of time (Modern
+    // Warfare 2's audio update, 9% of a core). A game with other players in it
+    // is not held (away::OnlineWithOthers). Otherwise it returns at once. The
+    // wait imports call it after every wait (sync_objects.cpp); Wait does not:
+    // its other callers are the runtime's own (sync.cpp, threads.cpp).
     void HoldWhileAway();
 
     uint32_t InsertHandle(std::shared_ptr<Object> object, const char* creatorThread = nullptr, uint32_t creatorLr = 0);

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -128,34 +129,35 @@ class MessageTest(unittest.TestCase):
             release.public_message(b"x\n\nPublic: the Secret Game's timer\n", self.MENTION)
 
 
-def joined(*texts):
-    """The names of the games that are not released, put together here (as with AT) so that this file, which the
-    mirrors have, names none of them."""
-    return [text.replace(b"|", b"") for text in texts]
-
-
 class RealMentionTest(unittest.TestCase):
     """tools/release/unreleased.json's words for the games that are not released catch them in any case: a
-    message naming one in capitals once passed the check, its rule having had only the lower case."""
+    message naming one in capitals once passed the check, its rule having had only the lower case. The texts
+    they are tried on are that file's own (each game's "caught", and "left" for what must pass), so that this
+    file, which the mirrors have, names no game that is not released."""
 
     def setUp(self):
         path = ROOT / release.UNRELEASED
         if not path.exists():
             self.skipTest("no tools/release/unreleased.json: a mirror, or no game is held back")
-        mention = release.hidden_from(json.loads(path.read_text(encoding="utf-8")))["mention"]
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        mention = release.hidden_from(spec)["mention"]
         if mention is None:
             self.skipTest("unreleased.json names no game: every game is released, no words to catch")
         self.mention = mention.encode()
+        self.titles = spec["titles"]
 
     def test_every_case_of_a_name_is_caught(self):
-        for text in joined(b"The G|hosts PC build links", b"MW3's and G|HOSTS' shaders", b"(MW2, MW3, g|hosts by the language)",
-                           b"Call of Duty: G|hosts", b"title 4156|08FC", b"the I|W6 engine"):
-            self.assertTrue(release.re.search(self.mention, text), text)
+        for title, entry in self.titles.items():
+            self.assertTrue(entry.get("caught"), f"unreleased.json gives no text to try {title}'s words on")
+            for text in entry["caught"]:
+                self.assertTrue(release.re.search(self.mention, text.encode()), text)
 
     def test_the_released_and_other_games_are_left(self):
-        for text in (b"Black Ops II", b"Black Ops III", b"black ops 2", b"BO3 zombies", b"BO10", b"drawaway",
+        left = [text.encode() for entry in self.titles.values() for text in entry.get("left", [])]
+        for text in [b"Black Ops II", b"Black Ops III", b"black ops 2", b"BO3 zombies", b"BO10", b"drawaway",
                      b"Call of Duty: Black Ops III", b"WaW zombies", b"waw", b"WAW", b"World at War",
-                     b"The BO1 PC build links", b"Black Ops 1", b"black ops one", b"Call of Duty: Black Ops", b"Kino der Toten"):
+                     b"The BO1 PC build links", b"Black Ops 1", b"black ops one", b"Call of Duty: Black Ops", b"Kino der Toten",
+                     b"The Ghosts PC build links", b"Call of Duty: Ghosts", b"the IW6 engine"] + left:
             self.assertFalse(release.re.search(self.mention, text), text)
 
 
@@ -669,7 +671,7 @@ class LayTest(unittest.TestCase):
         self.addCleanup(released.stop)
         self.commit("the last game is released", {release.UNRELEASED: spec})
         self.commit("local notes", {
-            "notes.md": marked(b"how to run\n<!-- {begin} -->\nD:\\run\\ on this PC\n<!-- {end} -->\n"),
+            "notes.md": marked(b"how to run\n<!-- {begin} -->\nX:\\example\\run\\ on this PC\n<!-- {end} -->\n"),
             "run.sh": marked(b"start\nlocal=1  # {line}\n")})
         for laid in (self.sync(main), self.sync("")):
             tip = laid["tip"]
@@ -679,7 +681,7 @@ class LayTest(unittest.TestCase):
             # The released games' own lines and files are there, their marks gone.
             self.assertEqual(self.text(tip, "shared.c"), b"common();\nfirst_game();\nsecond_game();\n")
             self.assertLessEqual({"beta.txt", "alpha/a.txt"}, self.files(tip))
-            self.assertNotIn(b"D:", self.git("log", "-p", tip, cwd=self.mirror).encode())
+            self.assertNotIn(b"X:\\example", self.git("log", "-p", tip, cwd=self.mirror).encode())
         # The private tree as it is, checked by the rules of no game: both marks are found.
         raw = self.git("commit-tree", "private-android^{tree}", "-m", "as it is", cwd=self.mirror)
         rules = release.mirror_rules(release.unreleased(self.mirror, "private-android"), "mw3")
@@ -753,6 +755,45 @@ class SquashTest(SmallHistory):
         self.commit("a", "first")
         main = release.squash(self.folder, "")
         self.assertEqual(release.squash(self.folder, main), main)
+
+
+class StaleFilterRepoMarkerTest(SmallHistory):
+    """git filter-repo asks "Treat this run as a continuation of filtering in the previous run (Y/N)?" in a clone it ran
+    in over a day ago, and a script cannot answer: the sync of 4 December ended on EOF in the Ghosts mirror's clone
+    (own_files), the one clone the sync filters again without filter_private, which clears what filter-repo kept."""
+
+    def stale_marker(self):
+        marker = Path(self.folder, ".git", "filter-repo", "already_ran")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("")
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(marker, (two_days_ago, two_days_ago))
+        return marker
+
+    def test_what_an_earlier_run_kept_is_forgotten_and_nothing_kept_is_no_error(self):
+        marker = self.stale_marker()
+        release.forget_filter_repo_state(self.folder)
+        self.assertFalse(marker.parent.exists())
+        release.forget_filter_repo_state(self.folder)
+
+    def test_a_mirror_filtered_two_days_ago_is_filtered_again_with_no_question(self):
+        if subprocess.run(["git", "filter-repo", "--version"], capture_output=True).returncode:
+            self.skipTest("git filter-repo is not installed")
+        ghosts, other = release.GAMES["ghosts"][1], release.GAMES["mw2"][1]
+        for name in (ghosts, other, release.RECOMPS["ghosts"], release.RECOMPS["mw2"], "core.txt"):
+            self.commit(name, f"add {name}")
+        marker = self.stale_marker()
+        real = release.run
+
+        def with_no_terminal(*command, **keywords):
+            # What filter-repo's question reads is the standard input: closed, it ends on EOF as it did in the sync.
+            return real(*command, **{"stdin": b"", **keywords})
+
+        with unittest.mock.patch.object(release, "run", with_no_terminal):
+            release.Release.own_files(self.folder, "ghosts")
+        self.assertEqual(set(self.git("ls-tree", "-r", "--name-only", "refilter").splitlines()),
+                         {"README.md", ".recomp.json", "core.txt"})
+        self.assertGreater(marker.stat().st_mtime, time.time() - 3600)  # the run's own mark, made now
 
 
 if __name__ == "__main__":

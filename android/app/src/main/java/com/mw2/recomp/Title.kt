@@ -18,12 +18,18 @@ enum class Title(val library: String, val executable: String) {
     MULTIPLAYER(BuildConfig.LIBRARY_MP, if (BuildConfig.APPLICATION_ID.startsWith("com.bo3.")) "default_zm.xex" else "default_mp.xex");
 
     /**
-     * The library a run of this title loads: the multiplayer's is the title
-     * update's while a player's own update is in use (TitleUpdate), and the
-     * game code's library goes by the same name.
+     * The library a run of this title loads: the title update's while a
+     * player's own update is in use (TitleUpdate), and the game code's
+     * library goes by the same name. The multiplayer's is the update's in
+     * every game that has one; the campaign's only where the update makes
+     * that executable too (TitleUpdate.LIBRARY_SP), the others keep the disc's.
      */
     val runLibrary: String
-        get() = if (this == MULTIPLAYER && TitleUpdate.inUse) TitleUpdate.LIBRARY else library
+        get() = when {
+            !TitleUpdate.inUse -> library
+            this == MULTIPLAYER -> TitleUpdate.LIBRARY
+            else -> TitleUpdate.LIBRARY_SP.ifEmpty { library }
+        }
 
     /** Whether this app carries the title at all. */
     val carried: Boolean
@@ -185,6 +191,13 @@ enum class Title(val library: String, val executable: String) {
          * has it.
          */
         val hasLowestPreset: Boolean = isBo1
+
+        /**
+         * Picture shape, 4:3 (PictureShape, MW2_PICTURE_43): the titles whose
+         * 4:3 mode was seen to lay its menus and HUD out and draw its view
+         * unbroken (docs/gameplay.md#picture-shape).
+         */
+        val hasPictureShape: Boolean = true
 
         /** The title an executable's name on the disc belongs to, if this app carries it. */
         fun forExecutable(name: String): Title? = carried.firstOrNull { it.executable == name }

@@ -12,6 +12,7 @@
 // too, read-only, and read where it lies.
 #include <ppc_recomp_shared.h>
 #include "kernel.h"
+#include "last_error.h"
 #include "dirty_disc.h"
 #include "objects.h"
 #include "volume.h"
@@ -20,6 +21,7 @@
 #include "../env.h"
 #include "../log.h"
 #include "../movie_trace.h"
+#include "../title_pulse.h"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +38,16 @@
 
 using namespace kernel;
 namespace fs = std::filesystem;
+
+// Advanced Warfare's answer for another language's soundfile1.pak (kEnglishChatterAt, below):
+// its first clips are the language's own and the squad's chatter follows. Ghosts is built as
+// Advanced Warfare is (AW_TITLE) but its soundfile1.pak is another layout: English's has 268
+// clips of 4 to 41 KB, then 21 streams of 174 to 813 KB from 2314132 bytes in (by their length
+// the Rorke Files' audio, docs/languages.md). Read from English's pack at Advanced Warfare's
+// place, once a level had been English's, those streams of a language's pack came out of other bytes.
+#if defined(AW_TITLE) && !defined(GHOSTS_TITLE)
+#define LANGUAGE_CHATTER_PACK 1
+#endif
 
 namespace
 {
@@ -88,13 +100,16 @@ namespace
         int descriptor = -1;
         uint64_t position = 0;
         std::mutex lock;
+        // Whether it is a fastfile, which the title's database thread loads a
+        // level from (title_pulse.h); -1 until it has been read from.
+        int8_t zone = -1;
         // A folder being listed (NtQueryDirectoryFile): what it holds that the
         // first call's pattern names, and how far the calls have got.
         struct Listed { std::string name; uint64_t size = 0; bool directory = false; };
         std::vector<Listed> listing;
         size_t listed = 0;
         bool listingRead = false;
-#ifdef AW_TITLE
+#ifdef LANGUAGE_CHATTER_PACK
         // Another language's soundfile1.pak: where its bytes are read for
         // levels whose fastfiles are English's, English's pack answers
         // (ChatterFromEnglish).
@@ -392,6 +407,7 @@ namespace
         return english;
     }
 
+#ifdef LANGUAGE_CHATTER_PACK
     // The squad's battle chatter ("dds_*") is named by each level's localised
     // fastfile, by where it lies in the language's soundfile1.pak. Every
     // language's pack holds the same 350 lines, but at its own places: its
@@ -424,6 +440,7 @@ namespace
         Seek(f.handle, int64_t(at));
         return std::fread(out, 1, length, f.handle);
     }
+#endif
 #endif
 
     // Where a name that is not there yet would go. Only ever used under a mount,
@@ -561,6 +578,8 @@ namespace
         const fs::path& root = at.root;
 #ifdef AW_TITLE
         if (!writable) relative = LanguageName(at, relative);
+#endif
+#ifdef LANGUAGE_CHATTER_PACK
         // English's pack beside another language's (kEnglishChatterAt).
         std::shared_ptr<FileObject> englishChatter;
         if (!writable && IsLanguageChatterPack(relative) && Exists(at, relative))
@@ -624,7 +643,7 @@ namespace
             f->size = entry->size;
             f->isDirectory = entry->directory;
             if (!entry->directory) f->descriptor = found.volume->Acquire();
-#ifdef AW_TITLE
+#ifdef LANGUAGE_CHATTER_PACK
             attachEnglishChatter(*f);
 #endif
             information = FILE_OPENED;
@@ -687,7 +706,7 @@ namespace
                 return X_STATUS_OBJECT_NAME_NOT_FOUND;
             }
             f->size = truncate ? 0 : fs::file_size(resolved, ec);
-#ifdef AW_TITLE
+#ifdef LANGUAGE_CHATTER_PACK
             attachEnglishChatter(*f);
 #endif
             information = !existed ? FILE_CREATED
@@ -755,6 +774,7 @@ void kernel::ReportMissingFiles()
 
 PPC_FUNC(__imp__NtCreateFile)
 {
+    kernel::NoteLastError(ctx, "NtCreateFile");
     auto* handleOut = GuestPtr<be32>(ctx.r3.u32);
     std::string name = ReadObjectName(ctx.r5.u32);
     auto* iosb = GuestPtr<XIoStatusBlock>(ctx.r6.u32);
@@ -770,6 +790,7 @@ PPC_FUNC(__imp__NtCreateFile)
 
 PPC_FUNC(__imp__NtOpenFile)
 {
+    kernel::NoteLastError(ctx, "NtOpenFile");
     auto* handleOut = GuestPtr<be32>(ctx.r3.u32);
     std::string name = ReadObjectName(ctx.r5.u32);
     auto* iosb = GuestPtr<XIoStatusBlock>(ctx.r6.u32);
@@ -785,6 +806,18 @@ PPC_FUNC(__imp__NtOpenFile)
 PPC_FUNC(__imp__NtReadFile)
 {
     auto file = std::dynamic_pointer_cast<FileObject>(LookupHandle(ctx.r3.u32));
+    // A title that reads a level's fastfile is alive, whatever its main
+    // thread is waiting for (title_pulse.h). Not any file: its sound goes on
+    // streaming while the threads that load wait for each other.
+    if (file)
+    {
+        if (file->zone < 0)
+        {
+            const std::string extension = file->path.extension().string();
+            file->zone = extension.size() == 3 && (extension[1] | 0x20) == 'f' && (extension[2] | 0x20) == 'f';
+        }
+        if (file->zone) title_pulse::Sign();
+    }
     auto event = LookupHandleAs<Event>(ctx.r4.u32);
     auto* iosb = GuestPtr<XIoStatusBlock>(ctx.r7.u32);
     uint32_t buffer = ctx.r8.u32;
@@ -825,7 +858,7 @@ PPC_FUNC(__imp__NtReadFile)
         if (bounce.size() < length) bounce.resize(length);
         size_t got;
         const double began = movies::On() ? movies::Clock() : 0.0;
-#ifdef AW_TITLE
+#ifdef LANGUAGE_CHATTER_PACK
         const uint64_t from = offset >= 0 ? uint64_t(offset) : file->entry ? file->position : Tell(file->handle);
         if (file->english && g_englishLevelZones && from + length > kEnglishChatterAt)
         {
@@ -970,6 +1003,7 @@ PPC_FUNC(__imp__NtQueryInformationFile)
 
 PPC_FUNC(__imp__NtQueryFullAttributesFile)
 {
+    kernel::NoteLastError(ctx, "NtQueryFullAttributesFile");
     std::string name = ReadObjectName(ctx.r3.u32);
     std::string device, relative;
     SplitDevice(name, device, relative);

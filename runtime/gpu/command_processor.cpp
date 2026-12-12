@@ -7,6 +7,7 @@
 #include "gpu.h"
 #include "memory_watch.h"
 #include "registers.h"
+#include "../away.h"
 #include "../counter.h"
 #include "../diagnostics.h"
 #include "../guest.h"
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -122,12 +124,21 @@ namespace
         for (uint32_t op = 0; op < 128; op++) known[op] = OpcodeName(op) != nullptr;
         return known;
     }();
+    // And their names, for the same reason: the name of the packet being
+    // executed is kept for the stall report, at every packet.
+    constexpr auto kOpcodeNames = [] {
+        std::array<const char*, 128> names{};
+        for (uint32_t op = 0; op < 128; op++) names[op] = OpcodeName(op);
+        return names;
+    }();
 
     // The five constant windows SET_CONSTANT and LOAD_ALU_CONSTANT name by type.
     constexpr uint32_t kConstantWindows[5] = {
         gpu::kConstantBaseAlu,  gpu::kConstantBaseFetch, gpu::kConstantBaseBool,
         gpu::kConstantBaseLoop, gpu::kConstantBaseRegisters,
     };
+
+    struct Source;
 
     // Everything here is the GPU thread's; the statistics are read by the report.
     struct State
@@ -140,24 +151,46 @@ namespace
 
         // The shaders the last IM_LOADs set: a draw uses whichever is loaded,
         // as it uses whatever registers are set. The microcode is an entry of
-        // `loads`, or for IM_LOAD_IMMEDIATE, `immediate`.
+        // `loads` (`loadedNow`, null otherwise), or for IM_LOAD_IMMEDIATE,
+        // `immediate`.
+        struct Loaded;
         const std::vector<uint32_t>* shader[2]{};
         uint64_t shaderHash[2]{};
+        const Loaded* loadedNow[2]{};
         std::vector<uint32_t> immediate[2];
         // An IM_LOAD's microcode and its hash, by stage, address and length,
         // for as long as the memory watch says nothing has written its pages:
         // a frame loads thousands, a few hundred distinct ones, each of which
-        // was read, byte-swapped and hashed at every load.
-        struct Loaded { uint64_t stamp = 0, hash = 0; std::vector<uint32_t> code; };
+        // was read, byte-swapped and hashed at every load. `noted` is the
+        // hash `shadersSeen` was last given for it (LoadShader).
+        struct Loaded { uint64_t stamp = 0, hash = 0, noted = 0; std::vector<uint32_t> code; };
         std::unordered_map<uint64_t, Loaded> loads;
         // The entries of `loads` asked for lately, by their key: a frame's
         // thousands of loads go round a few hundred, an entry stays where
         // it is, and finding it in the map each time was a walk through
         // memory for every one. A key is never 0: a load has a length.
-        struct { uint64_t key; Loaded* loaded; } recentLoads[256]{};
+        // 2,048 places: Modern Warfare 3's Survival goes round 670 shaders,
+        // and with 256 places a load in three found another's entry there.
+        struct { uint64_t key; Loaded* loaded; } recentLoads[2048]{};
         std::unordered_set<uint64_t> shadersSeen;
+        // The hash `shadersSeen` was last given by an IM_LOAD_IMMEDIATE of
+        // each kind.
+        uint64_t immediateNoted[2]{};
+        // MW2_TRACE_CC or MW2_TRACE_REGS was asked for (ExecuteRing): every
+        // packet asked the two traces otherwise, each through two guards.
+        bool tracing = false;
 
         uint64_t swapsParsed = 0;         // PM4_XE_SWAP packets met
+        uint64_t drawPackets = 0;         // draw packets executed
+        // The frame in hand is not drawn, because the game is away and nobody
+        // sees it (away::Dark); settled at each swap (NoteDarkness), so that
+        // a frame is drawn whole or skipped whole. And how many were skipped
+        // in this spell.
+        bool darkFrame = false;
+        uint64_t darkFrames = 0;
+        // A recorded stream is being replayed (gpu::detail::SetReplaying).
+        bool replaying = false;
+        uint32_t frameDraws = 0;          // draw packets since the last swap (MW2_TRACE_CC)
         // A frame's cost as the consumer sees it, swap to swap: its own CPU
         // time, and the wall clock. A frame over a vertical blank's worth
         // waits for the next one, so the spread says more than the average.
@@ -169,10 +202,22 @@ namespace
         // the title they are done (vk::renderer::BeforeCompletion).
         bool idleSinceDraw = false;
         uint64_t batchWork = 0;
+        // Where the consumer is in the stream, for the look-ahead (LookAhead):
+        // the buffers it is executing, the ring's batch first, with what is
+        // left of each after the packet it is in; the ring and the batch;
+        // and how many dwords the batches before this one were, which with
+        // the batch's own makes a place in the ring that does not wrap.
+        struct Level { const Source* source = nullptr; uint32_t packetEnd = 0; };
+        Level levels[6];
+        uint32_t levelCount = 0;
+        uint32_t ringBase = 0, ringMask = 0, batchFirst = 0, batchDwords = 0;
+        uint64_t ringBefore = 0;
 
         uint32_t unknownOpcodes = 0;
         diag::Stat packets, typeCount[4], opcodeCount[128], padding;
         diag::Stat buffers, buffersLostStep, implausibleBuffers, batchesAbandoned;
+        // The longest indirect buffer run and the longest refused, in dwords.
+        uint32_t longestBuffer = 0, longestRefused = 0;
         diag::Stat shaderLoadsRefused, predicatedRun, predicatedSkipped, registerWritesOutOfRange;
         // WAIT_REG_MEM: seen, found not yet satisfied, time spent waiting, given up on.
         diag::Stat regMemWaits, regMemStalls, regMemWaitMicros, regMemTimeouts;
@@ -396,8 +441,39 @@ namespace
         WriteSampleCounts(address, uint32_t(std::min<uint64_t>(samples, 0x7FFFFFFFu)));
     }
 
+    // Whether the frame that begins is drawn. While the app has the game away
+    // (away::Dark) nothing it asks the chip to draw is seen, so the frame is
+    // let through the stream with its fences, its events and its counts
+    // answered and its draws, resolves and swap left out: a game kept running
+    // for the others then costs the chip nothing. Settled here, at the end of
+    // a frame, so that the renderer is never left with half of one.
+    void NoteDarkness()
+    {
+        // The frame that ended was one that was not drawn.
+        if (g.darkFrame) g.darkFrames++;
+        const bool dark = away::Dark();
+        if (dark == g.darkFrame) return;
+        g.darkFrame = dark;
+        if (dark)
+            LOGI("gpu: the game is away: its frames are not drawn until it is back");
+        else
+        {
+            LOGI("gpu: the game is back: drawn again after %llu frames that were not", (unsigned long long)g.darkFrames);
+            g.darkFrames = 0;
+        }
+    }
+
     void SampleCountEvent(uint32_t address)
     {
+        // Where nothing is drawn nothing is counted: the title is told so, and
+        // the renderer, which would open a frame to reset a query in, is not asked.
+        if (!Rendering())
+        {
+            // The begin record is the one with bit 5 of its address set.
+            if (address & 0x20) WriteSampleCounts(address, 0);
+            else WriteEndRecord(address, 0);
+            return;
+        }
         // The begin record is the one with bit 5 of its address set.
         if (address & 0x20)
         {
@@ -431,14 +507,24 @@ namespace
     }
 
     // An IM_LOAD or IM_LOAD_IMMEDIATE: `type` 0 is the vertex shader, 1 the
-    // pixel. `code` stays where it is until the next load of that kind.
-    void LoadShader(uint32_t type, const std::vector<uint32_t>& code, uint64_t hash)
+    // pixel. `code` stays where it is until the next load of that kind;
+    // `loaded` is the entry of `loads` it is the microcode of, for an IM_LOAD.
+    // `noted` is the caller's record of the hash it last brought here: a
+    // frame's thousands of loads go round a few hundred shaders, each with
+    // a record of its own (State::Loaded), and asking `shadersSeen` at every
+    // load was a walk through memory for each (2% of the consumer on an AYN
+    // Thor).
+    void LoadShader(uint32_t type, const std::vector<uint32_t>& code, uint64_t hash, uint64_t& noted,
+                    const State::Loaded* loaded = nullptr)
     {
         if (code.empty()) return;
         type &= 1;
         g.shaderHash[type] = hash;
         g.shader[type] = &code;
+        g.loadedNow[type] = loaded;
         if constexpr (!diag::kOn) return;
+        if (noted == hash) return;
+        noted = hash;
         if (g.shadersSeen.insert(hash).second && ShaderDumpDirectory())
         {
             char path[512];
@@ -481,12 +567,16 @@ namespace
             LOGK("      indices from %08X, %u of them, %u-bit (%u bytes)",
                  dmaBase, count, draw.Index32() ? 32 : 16, count * (draw.Index32() ? 4 : 2));
         }
+        LOGK("      vertex index offset %d, held between %08X and %08X",
+             gpu::IndexOffset(g.registers), g.registers[gpu::VGT_MIN_VTX_INDX],
+             g.registers[gpu::VGT_MAX_VTX_INDX]);
     }
 
     void ExecuteDraw(Source& s, uint32_t count)
     {
         if (count < 1) return;
         g.idleSinceDraw = false;
+        g.drawPackets++;
         const gpu::DrawInitiator draw{ s.Next() };
         WriteRegister(gpu::VGT_DRAW_INITIATOR, draw.value);
 
@@ -501,7 +591,7 @@ namespace
 
         const uint32_t primitive = draw.PrimitiveType();
         const gpu::EdramMode mode = gpu::EdramMode(g.registers[gpu::RB_MODECONTROL] & 0x7);
-        CensusDraw(g.registers, primitive, draw.IndexCount(), indexed, mode);
+        CensusDraw(g.registers, primitive, draw.IndexCount(), indexed, mode, g.shaderHash[0], g.shaderHash[1]);
         if (imagepool::CopiesWaiting())
             imagepool::AtDraw(g.registers[gpu::kConstantBaseAlu], g.shaderHash[0]);
         if (DumpingTextures()) DumpBoundTextures(g.registers);
@@ -519,6 +609,19 @@ namespace
                 call.index32 = draw.Index32();
                 // Physical, as every address the GPU is handed is.
                 call.indexAddress = indexed ? kernel::FromPhysical(dmaBase) : 0;
+                // The indices are the first memory a draw reads that nothing
+                // here has touched since the title wrote it, and waiting for
+                // them was most of what copying them cost (5.4% of the
+                // consumer on an AYN Thor, of 9.2% in the copy): asked for
+                // here, their first lines are on the way while the draw's
+                // shaders and targets are found.
+                if (call.indexAddress)
+                {
+                    static const uint32_t most = uint32_t(env::Number("MW2_INDEX_PREFETCH", 512));
+                    const uint8_t* indices = guest::Base() + call.indexAddress;
+                    const uint32_t bytes = std::min<uint32_t>(call.indexCount * (call.index32 ? 4 : 2), most);
+                    for (uint32_t at = 0; at < bytes; at += 64) __builtin_prefetch(indices + at);
+                }
                 call.vertexCode = g.shader[0] ? g.shader[0]->data() : nullptr;
                 call.vertexWords = g.shader[0] ? g.shader[0]->size() : 0;
                 call.vertexHash = g.shaderHash[0];
@@ -533,19 +636,39 @@ namespace
         TraceDraw(draw, indexed, dmaBase, dmaSize);
     }
 
+    // Where an indirect buffer is, or nought for a pair of dwords that is not
+    // one the title issued. A pair that only reads like an address and a
+    // length almost never passes, and running one sends the parse into
+    // unrelated memory: every buffer D3D issues is 32-byte aligned and lies
+    // in one window of the title's memory from its first dword to its last.
+    //
+    // Its length says nothing. The packet's field is 20 bits (what the call
+    // sites keep of it), and a buffer is as long as the title's D3D made it:
+    // 8,176 dwords at most in a run of Modern Warfare 3 and 7,943 in one of
+    // Advanced Warfare, under the 16,384 that was the bound here, and 37,759
+    // and 65,013 in two titles on older XDKs, where each buffer refused was
+    // a frame's world not drawn or an occlusion query never answered. The
+    // end of a run says the longest run and the longest refused.
+    uint32_t BufferAt(uint32_t physicalAddress, uint32_t sizeDwords)
+    {
+        if ((physicalAddress & 0x1F) || !sizeDwords) return 0;
+        const uint32_t va = kernel::FromPhysical(physicalAddress);
+        if (!va) return 0;
+        const uint32_t reach = (sizeDwords - 1) * 4;
+        return kernel::FromPhysical(physicalAddress + reach) == va + reach ? va : 0;
+    }
+
     void ExecuteIndirect(uint32_t physicalAddress, uint32_t sizeDwords, int depth)
     {
         if (depth > 4 || !sizeDwords) return;
-        // Every buffer the title issues is 32-byte aligned and a few thousand dwords
-        // long. A pair of dwords that only reads like an address and a length almost
-        // never satisfies both, and running one sends the parse into unrelated memory.
-        if ((physicalAddress & 0x1F) || sizeDwords > (16u << 10))
+        const uint32_t va = BufferAt(physicalAddress, sizeDwords);
+        if (!va)
         {
             g.implausibleBuffers++;
+            g.longestRefused = std::max(g.longestRefused, sizeDwords);
             return;
         }
-        const uint32_t va = kernel::FromPhysical(physicalAddress);
-        if (!va) return;
+        g.longestBuffer = std::max(g.longestBuffer, sizeDwords);
 
         Source ib{ va, 0, 0, sizeDwords };
         Execute(ib, depth + 1);
@@ -606,6 +729,8 @@ namespace
         };
         g.regMemWaits++;
         if (matches(current())) return;
+        // Nobody is there to make it match (SetReplaying).
+        if (g.replaying) return;
         g.regMemStalls++;
 
         const auto began = std::chrono::steady_clock::now();
@@ -630,13 +755,66 @@ namespace
                  memory ? "memory" : "register", address, mask, info & 7, reference, current());
     }
 
+    // MW2_TRACE_CC=1: every packet that changes RB_COLORCONTROL in the two frames from
+    // MW2_TRACE_CC_AFTER, with the number of draws before it in the frame.
+    void TracedColourControl(const char* what, uint32_t before, uint32_t header, int depth)
+    {
+        if constexpr (diag::kOn)
+        {
+            static const bool trace = diag::Flag("MW2_TRACE_CC");
+            static const uint64_t after = diag::Number("MW2_TRACE_CC_AFTER", 3000);
+            if (!trace || !what || g.swapsParsed < after || g.swapsParsed >= after + 2) return;
+            const uint32_t now = g.registers[gpu::RB_COLORCONTROL];
+            if (now != before)
+            {
+                std::fprintf(stderr, "cc: frame %llu, %u draws in: %s depth %d header %08X: %08X -> %08X\n",
+                             (unsigned long long)g.swapsParsed, g.frameDraws, what, depth, header, before, now);
+                std::fflush(stderr);
+            }
+        }
+    }
+
+    // MW2_TRACE_REGS=<from>:<to>: every write to a register below the constant windows made
+    // between those draws of the frame MW2_TRACE_CC_AFTER names, as the registers hold it after.
+    void TracedRegisters(const char* what, uint32_t first, uint32_t count, int depth)
+    {
+        if constexpr (diag::kOn)
+        {
+            static const char* window = diag::Text("MW2_TRACE_REGS");
+            static const uint64_t after = diag::Number("MW2_TRACE_CC_AFTER", 3000);
+            if (!window || g.swapsParsed != after) return;
+            static const uint32_t from = uint32_t(std::strtoul(window, nullptr, 10));
+            static const uint32_t to = [&] {
+                const char* colon = std::strchr(window, ':');
+                return colon ? uint32_t(std::strtoul(colon + 1, nullptr, 10)) : 0u;
+            }();
+            if (g.frameDraws < from || g.frameDraws >= to) return;
+            for (uint32_t i = 0; i < count && first + i < 0x4000; i++)
+                std::fprintf(stderr, "reg: draw %u %s depth %d %04X = %08X\n", g.frameDraws, what, depth,
+                             first + i, g.registers[first + i]);
+            std::fflush(stderr);
+        }
+    }
+
+    // One test a packet while neither trace is asked for (State::tracing).
+    [[gnu::always_inline]] inline void TraceColourControl(const char* what, uint32_t before, uint32_t header, int depth)
+    {
+        if constexpr (diag::kOn)
+            if (g.tracing) TracedColourControl(what, before, header, depth);
+    }
+    [[gnu::always_inline]] inline void TraceRegisters(const char* what, uint32_t first, uint32_t count, int depth)
+    {
+        if constexpr (diag::kOn)
+            if (g.tracing) TracedRegisters(what, first, count, depth);
+    }
+
     // A type-3 packet. `count` is its payload in dwords.
     void ExecuteType3(Source& s, uint32_t header, uint32_t count, int depth)
     {
         const uint32_t opcode = (header >> 8) & 0x7F;
         g.opcodeCount[opcode]++;
         g_currentOpcode.store(opcode, std::memory_order_relaxed);
-        g_currentOpcodeName.store(OpcodeName(opcode), std::memory_order_relaxed);
+        g_currentOpcodeName.store(kOpcodeNames[opcode], std::memory_order_relaxed);
         g_currentDepth.store(uint32_t(depth), std::memory_order_relaxed);
 
         if (!kKnownOpcodes[opcode])
@@ -664,6 +842,11 @@ namespace
         // What a handler consumed is measured rather than declared: one that read
         // past its own packet would shift everything after it.
         const uint32_t before = s.remaining;
+        // Where this packet ends in its buffer, for a look-ahead begun from
+        // inside it (a draw's, LookAhead).
+        g.levels[depth].packetEnd = before - count;
+        g.levelCount = uint32_t(depth) + 1;
+        const uint32_t colourControlBefore = g.registers[gpu::RB_COLORCONTROL];
         switch (opcode)
         {
         case PM4_INDIRECT_BUFFER:
@@ -732,6 +915,7 @@ namespace
                 const uint32_t frontBuffer = s.Next();
                 if (Rendering()) vk::renderer::Swap(frontBuffer, WriteEndRecord);
             }
+            NoteDarkness();
             g.swapsParsed++;
             // Start-up is long over by the 1200th frame: the title's main
             // thread to its own cores from here (platform::PlaceMainThread).
@@ -785,7 +969,7 @@ namespace
             TraceShaderLoad(type & 1, code, 0);
             std::vector<uint32_t>& kept = g.immediate[type & 1];
             kept = std::move(code);
-            LoadShader(type, kept, vk::renderer::ShaderHash(kept.data(), kept.size()));
+            LoadShader(type, kept, vk::renderer::ShaderHash(kept.data(), kept.size()), g.immediateNoted[type & 1]);
             break;
         }
 
@@ -801,7 +985,7 @@ namespace
             if (!va || !sizeDwords || sizeDwords > (64u << 10)) break;
             const uint32_t physical = addressType & ~3u;
             const uint64_t key = uint64_t(physical) << 17 | uint64_t(sizeDwords) << 1 | (addressType & 1);
-            auto& recent = g.recentLoads[(key * 0x9E3779B97F4A7C15ull) >> 56];
+            auto& recent = g.recentLoads[(key * 0x9E3779B97F4A7C15ull) >> 53];
             if (recent.key != key) recent = { key, &g.loads[key] };
             State::Loaded& loaded = *recent.loaded;
             const bool watched = va == guest::kPhysicalBase + physical && gpu::watch::Enabled();
@@ -816,7 +1000,7 @@ namespace
                 loaded.hash = vk::renderer::ShaderHash(loaded.code.data(), sizeDwords);
                 TraceShaderLoad(addressType & 3u, loaded.code, va);
             }
-            LoadShader(addressType & 3u, loaded.code, loaded.hash);
+            LoadShader(addressType & 3u, loaded.code, loaded.hash, loaded.noted, &loaded);
             break;
         }
 
@@ -830,7 +1014,10 @@ namespace
             // { cpu mask }: a command-processor interrupt, once per processor named.
             if (count < 1) break;
             if (g.idleSinceDraw) vk::renderer::BeforeCompletion();
-            RaiseCommandProcessorInterrupt(s.Next());
+            {
+                const uint32_t processors = s.Next();
+                if (!g.replaying) RaiseCommandProcessorInterrupt(processors);
+            }
             break;
 
         case PM4_SET_CONSTANT:
@@ -843,6 +1030,7 @@ namespace
             const uint32_t kind  = (offsetType >> 16) & 0xFF;
             if (kind >= 5) break;
             WriteRegisters(kConstantWindows[kind] + index, count - 1, s);
+            TraceRegisters("SET_CONSTANT", kConstantWindows[kind] + index, count - 1, depth);
             break;
         }
 
@@ -935,12 +1123,17 @@ namespace
         default:
             break;
         }
+        TraceColourControl(opcode == PM4_INDIRECT_BUFFER || opcode == PM4_INDIRECT_BUFFER_PFD ? nullptr : kOpcodeNames[opcode],
+                           colourControlBefore, header, depth);
+        if (opcode == PM4_DRAW_INDX || opcode == PM4_DRAW_INDX_2) g.frameDraws++;
+        if (opcode == PM4_XE_SWAP) g.frameDraws = 0;
         const uint32_t used = before - s.remaining;
         if (used < count) s.Skip(count - used);
     }
 
     void Execute(Source& s, int depth)
     {
+        g.levels[depth].source = &s;
         while (s.remaining)
         {
             if (++g.batchWork > kBatchWorkLimit)
@@ -978,9 +1171,12 @@ namespace
                 // is fed.
                 const uint32_t base = header & 0x7FFF;
                 const bool one = (header & 0x8000) != 0;
+                const uint32_t colourControlBefore = g.registers[gpu::RB_COLORCONTROL];
                 if (!one) WriteRegisters(base, payload, s);
                 else
                     for (uint32_t i = 0; i < payload; i++) WriteRegister(base, s.Next());
+                TraceColourControl("type 0 run", colourControlBefore, header, depth);
+                if (!one) TraceRegisters("type 0 run", base, payload, depth);
                 break;
             }
             case 1:
@@ -988,8 +1184,12 @@ namespace
                 // Two register indices packed into the header.
                 const uint32_t first  = header & 0x7FF;
                 const uint32_t second = (header >> 11) & 0x7FF;
+                const uint32_t colourControlBefore = g.registers[gpu::RB_COLORCONTROL];
                 WriteRegister(first, s.Next());
                 WriteRegister(second, s.Next());
+                TraceColourControl("type 1 pair", colourControlBefore, header, depth);
+                TraceRegisters("type 1", first, 1, depth);
+                TraceRegisters("type 1", second, 1, depth);
                 break;
             }
             case 2:
@@ -999,6 +1199,329 @@ namespace
                 break;
             }
         }
+    }
+
+    // ---- the look-ahead (gpu::detail::LookAhead) ------------------------------
+    // The stream further on than the consumer is, read and not run: what the
+    // title has written up to the ring's write pointer -- the rest of the
+    // buffers the consumer is in, then the ring after its batch. Only what
+    // names a draw's pipeline is kept of it: the registers below the constant
+    // windows, the shaders loaded, the bin mask and select. Each draw it holds
+    // is told to the renderer (vk::renderer::Foresee), which has the pipeline
+    // of one it has never built compiled now, on every thread it has for
+    // that, instead of when the consumer reaches the draw and stands still
+    // for it (renderer_pipelines.cpp): a frame that needs forty new pipelines
+    // then waits for them side by side, not one after the other.
+    //
+    // Nothing the stream does is done: no memory is written, no event raised,
+    // no wait made. What is read is a guess at what the consumer will ask
+    // for; a wrong one costs a pipeline nobody draws with, or leaves a draw
+    // to wait as it did before. What is drawn is the consumer's alone.
+    struct Ahead
+    {
+        // Below the constant windows only: the constants are passed over.
+        gpu::RegisterFile registers;
+        uint64_t binSelect = 0, binMask = 0;
+        // A shader as a load further on leaves it: the consumer's entry of
+        // `loads` where that holds the microcode (and while it holds the same:
+        // the consumer reads an entry again when its pages are written), or
+        // microcode read here.
+        struct Program
+        {
+            uint64_t hash = 0;
+            const State::Loaded* loaded = nullptr;
+            const std::vector<uint32_t>* own = nullptr;
+        };
+        Program shader[2];
+        // The microcode read here, until the consumer's place is read from
+        // again: of the loads the consumer has not made (or whose pages have
+        // been written since), by their key with their hash, and of the
+        // immediate ones.
+        std::unordered_map<uint64_t, std::pair<uint64_t, std::vector<uint32_t>>> loads;
+        std::deque<std::vector<uint32_t>> immediates;
+        // How far along the ring it has read: the index, and the place that
+        // does not wrap (State::ringBefore). `valid` once something was read.
+        uint32_t ringIndex = 0;
+        uint64_t ringAt = 0;
+        bool valid = false;
+        // The packets read in one call, bounded as a batch's are.
+        uint64_t work = 0;
+        gpu::detail::LookAheadCounts counts;
+    };
+    Ahead a;
+    constexpr uint64_t kAheadWorkLimit = 1ull << 20;
+
+    void WriteAhead(uint32_t index, uint32_t value)
+    {
+        if (index < gpu::kConstantBaseAlu) a.registers.Write(index, value);
+    }
+
+    void WriteRunAhead(uint32_t first, uint32_t count, Source& s)
+    {
+        if (first >= gpu::kConstantBaseAlu) { s.Skip(count); return; }
+        for (uint32_t i = 0; i < count; i++) WriteAhead(first + i, s.Next());
+    }
+
+    // The program an IM_LOAD further on leaves loaded: the consumer's own
+    // reading of that microcode where nothing has written its pages since, and
+    // otherwise read here, once for each load named.
+    Ahead::Program ProgramAhead(uint64_t key, uint32_t va, uint32_t physical, uint32_t sizeDwords)
+    {
+        if (const auto known = g.loads.find(key); known != g.loads.end())
+        {
+            const State::Loaded& loaded = known->second;
+            if (loaded.stamp && gpu::watch::Unwritten(physical, sizeDwords * 4, loaded.stamp))
+                return { loaded.hash, &loaded, nullptr };
+        }
+        const auto [read, first] = a.loads.try_emplace(key);
+        std::vector<uint32_t>& code = read->second.second;
+        if (first)
+        {
+            code.resize(sizeDwords);
+            for (uint32_t i = 0; i < sizeDwords; i++) code[i] = *GuestPtr<be32>(va + i * 4);
+            read->second.first = vk::renderer::ShaderHash(code.data(), sizeDwords);
+        }
+        return { read->second.first, nullptr, &code };
+    }
+
+    // A draw further on: told to the renderer with the registers as the stream
+    // has left them by then, as ExecuteDraw tells it one it makes.
+    void DrawAhead(Source& s, uint32_t count)
+    {
+        if (count < 1) return;
+        const gpu::DrawInitiator draw{ s.Next() };
+        WriteAhead(gpu::VGT_DRAW_INITIATOR, draw.value);
+        const bool indexed = draw.SourceSelect() == 0;
+        if (indexed && count >= 3) s.Skip(2);
+        a.counts.draws++;
+        // A resolve asks for no pipeline of the title's.
+        if (gpu::EdramMode(a.registers[gpu::RB_MODECONTROL] & 0x7) == gpu::EdramMode::Copy) return;
+        const auto code = [](const Ahead::Program& program) -> const std::vector<uint32_t>* {
+            if (program.own) return program.own;
+            return program.loaded && program.loaded->hash == program.hash ? &program.loaded->code : nullptr;
+        };
+        const std::vector<uint32_t>* const vertex = code(a.shader[0]);
+        const std::vector<uint32_t>* const pixel = code(a.shader[1]);
+        if (!vertex || !pixel || vertex->empty() || pixel->empty()) return;
+        vk::renderer::DrawCall call;
+        call.primitive = draw.PrimitiveType();
+        call.indexCount = draw.IndexCount();
+        call.indexed = indexed;
+        call.index32 = draw.Index32();
+        call.vertexCode = vertex->data();
+        call.vertexWords = vertex->size();
+        call.vertexHash = a.shader[0].hash;
+        call.pixelCode = pixel->data();
+        call.pixelWords = pixel->size();
+        call.pixelHash = a.shader[1].hash;
+        vk::renderer::Foresee(a.registers, call);
+    }
+
+    void ReadAhead(Source& s, int depth);
+
+    // A type-3 packet further on, as ExecuteType3 takes one, for what it
+    // leaves in the registers, the shaders and the bins.
+    void ReadType3Ahead(Source& s, uint32_t header, uint32_t count, int depth)
+    {
+        const uint32_t opcode = (header >> 8) & 0x7F;
+        if (!kKnownOpcodes[opcode] ||
+            ((header & 1) && (!(a.binSelect & a.binMask) || opcode == PM4_XE_SWAP)))
+        {
+            s.Skip(count);
+            return;
+        }
+        const uint32_t before = s.remaining;
+        switch (opcode)
+        {
+        case PM4_INDIRECT_BUFFER:
+        case PM4_INDIRECT_BUFFER_PFD:
+        {
+            if (count < 2) break;
+            const uint32_t address = s.Next();
+            const uint32_t size    = s.Next() & 0xFFFFF;
+            // The buffers ExecuteIndirect runs.
+            if (depth > 4 || !size) break;
+            const uint32_t va = BufferAt(address, size);
+            if (!va) break;
+            Source buffer{ va, 0, 0, size };
+            ReadAhead(buffer, depth + 1);
+            break;
+        }
+
+        case PM4_XE_SWAP:
+            a.counts.swaps++;
+            break;
+
+        case PM4_SET_BIN_MASK_LO:
+        case PM4_SET_BIN_MASK_HI:
+        case PM4_SET_BIN_SELECT_LO:
+        case PM4_SET_BIN_SELECT_HI:
+        {
+            if (count < 1) break;
+            const uint64_t value = s.Next();
+            uint64_t& target = (opcode == PM4_SET_BIN_MASK_LO || opcode == PM4_SET_BIN_MASK_HI)
+                             ? a.binMask : a.binSelect;
+            if (opcode == PM4_SET_BIN_MASK_LO || opcode == PM4_SET_BIN_SELECT_LO)
+                target = (target & 0xFFFFFFFF00000000ull) | value;
+            else
+                target = (target & 0xFFFFFFFFull) | (value << 32);
+            break;
+        }
+
+        case PM4_SET_BIN_MASK:
+        case PM4_SET_BIN_SELECT:
+        {
+            if (count < 2) break;
+            const uint64_t high = s.Next();
+            const uint64_t low  = s.Next();
+            (opcode == PM4_SET_BIN_MASK ? a.binMask : a.binSelect) = (high << 32) | low;
+            break;
+        }
+
+        case PM4_IM_LOAD_IMMEDIATE:
+        {
+            // Refused where its two lengths differ, and no load at all with
+            // no microcode, as the consumer has it.
+            if (count <= 2) break;
+            const uint32_t type      = s.Next() & 1;
+            const uint32_t startSize = s.Next();
+            if ((startSize & 0xFFFF) != count - 2) break;
+            std::vector<uint32_t>& code = a.immediates.emplace_back();
+            code.reserve(count - 2);
+            for (uint32_t i = 2; i < count; i++) code.push_back(s.Next());
+            a.shader[type] = { vk::renderer::ShaderHash(code.data(), code.size()), nullptr, &code };
+            break;
+        }
+
+        case PM4_IM_LOAD:
+        {
+            if (count < 2) break;
+            const uint32_t addressType = s.Next();
+            const uint32_t startSize   = s.Next();
+            const uint32_t physical = addressType & ~3u;
+            const uint32_t va = kernel::FromPhysical(physical);
+            const uint32_t sizeDwords = startSize & 0xFFFF;
+            if (!va || !sizeDwords || sizeDwords > (64u << 10)) break;
+            const uint64_t key = uint64_t(physical) << 17 | uint64_t(sizeDwords) << 1 | (addressType & 1);
+            a.shader[addressType & 1] = ProgramAhead(key, va, physical, sizeDwords);
+            break;
+        }
+
+        case PM4_SET_CONSTANT:
+        {
+            if (count < 1) break;
+            const uint32_t offsetType = s.Next();
+            const uint32_t kind = (offsetType >> 16) & 0xFF;
+            if (kind >= 5) break;
+            WriteRunAhead(kConstantWindows[kind] + (offsetType & 0x7FF), count - 1, s);
+            break;
+        }
+
+        case PM4_LOAD_ALU_CONSTANT:
+        {
+            if (count < 3) break;
+            const uint32_t address    = s.Next() & 0x3FFFFFFF;
+            const uint32_t offsetType = s.Next();
+            const uint32_t sizeDwords = s.Next() & 0xFFF;
+            const uint32_t kind = (offsetType >> 16) & 0xFF;
+            const uint32_t va = kernel::FromPhysical(address);
+            if (kind >= 5 || !va || !sizeDwords) break;
+            const uint32_t first = kConstantWindows[kind] + (offsetType & 0x7FF);
+            for (uint32_t i = 0; i < sizeDwords && first + i < gpu::kConstantBaseAlu; i++)
+                WriteAhead(first + i, *GuestPtr<be32>(va + i * 4));
+            break;
+        }
+
+        case PM4_SET_SHADER_CONSTANTS:
+        case PM4_SET_CONSTANT2:
+            if (count < 1) break;
+            WriteRunAhead(s.Next() & 0xFFFF, count - 1, s);
+            break;
+
+        case PM4_DRAW_INDX:
+            if (count < 2) break;
+            s.Next();
+            DrawAhead(s, count - 1);
+            break;
+
+        case PM4_DRAW_INDX_2:
+            DrawAhead(s, count);
+            break;
+
+        default:
+            // A write to memory, an event, a wait, an interrupt: none of
+            // them is made, and none changes what a draw's pipeline is.
+            break;
+        }
+        const uint32_t used = before - s.remaining;
+        if (used < count) s.Skip(count - used);
+    }
+
+    // A buffer further on, packet by packet, as Execute runs one.
+    void ReadAhead(Source& s, int depth)
+    {
+        while (s.remaining)
+        {
+            if (++a.work > kAheadWorkLimit) return;
+            const uint32_t header = s.Next();
+            if (header == 0) continue;
+            const uint32_t type = header >> 30;
+            const uint32_t payload = (type == 1) ? 2
+                                   : (type == 2) ? 0
+                                   : ((header >> 16) & 0x3FFF) + 1;
+            // The consumer reads no more of a buffer whose packet runs past it.
+            if (payload > s.remaining) return;
+            a.counts.packets++;
+            switch (type)
+            {
+            case 0:
+            {
+                const uint32_t base = header & 0x7FFF;
+                if (!(header & 0x8000)) WriteRunAhead(base, payload, s);
+                else
+                    for (uint32_t i = 0; i < payload; i++) WriteAhead(base, s.Next());
+                break;
+            }
+            case 1:
+                WriteAhead(header & 0x7FF, s.Next());
+                WriteAhead((header >> 11) & 0x7FF, s.Next());
+                break;
+            case 2:
+                break;
+            case 3:
+                ReadType3Ahead(s, header, payload, depth);
+                break;
+            }
+        }
+    }
+
+    // From the consumer's own place: its registers, shaders and bins as they
+    // are, then the rest of every buffer it is in, the innermost first, each
+    // from the end of the packet the consumer is in there.
+    void ReadAheadFromHere()
+    {
+        std::memcpy(a.registers.values, g.registers.values, gpu::kConstantBaseAlu * sizeof(uint32_t));
+        a.binSelect = g.binSelect;
+        a.binMask = g.binMask;
+        a.loads.clear();
+        a.immediates.clear();
+        for (uint32_t type = 0; type < 2; type++)
+        {
+            Ahead::Program& program = a.shader[type];
+            program = { g.shaderHash[type], g.loadedNow[type], nullptr };
+            // An immediate load's microcode is the consumer's until its next
+            // one: kept here, since this reading may be carried on after it.
+            if (!program.loaded && g.shader[type]) program.own = &a.immediates.emplace_back(*g.shader[type]);
+        }
+        for (uint32_t level = g.levelCount; level-- > 0;)
+        {
+            Source rest = *g.levels[level].source;
+            if (rest.remaining > g.levels[level].packetEnd) rest.Skip(rest.remaining - g.levels[level].packetEnd);
+            ReadAhead(rest, int(level));
+        }
+        a.ringIndex = (g.batchFirst + g.batchDwords) & g.ringMask;
+        a.ringAt = g.ringBefore + g.batchDwords;
+        a.valid = true;
     }
 }
 
@@ -1010,9 +1533,143 @@ void gpu::detail::DeliverOcclusionQueries()
 void gpu::detail::ExecuteRing(uint32_t base, uint32_t readIndex, uint32_t mask, uint32_t dwords)
 {
     g.batchWork = 0;
+    if constexpr (diag::kOn)
+    {
+        static const bool tracing = diag::Flag("MW2_TRACE_CC") || diag::Text("MW2_TRACE_REGS") != nullptr;
+        g.tracing = tracing;
+    }
+    // Another ring: what the look-ahead read of the last one says nothing of it.
+    if (base != g.ringBase || mask != g.ringMask) a.valid = false;
+    g.ringBase = base;
+    g.ringMask = mask;
+    g.batchFirst = readIndex;
+    g.batchDwords = dwords;
     Source s{ base, readIndex, mask, dwords };
     Execute(s, 0);
+    g.ringBefore += dwords;
+    g.levelCount = 0;
 }
+
+void gpu::detail::LookAhead(bool fresh)
+{
+    // Only from inside a packet of the batch, and only where the stream is drawn.
+    if (!g.levelCount || !Rendering()) return;
+    a.work = 0;
+    // The consumer's place along the ring: past the packet of the batch it is in.
+    const uint64_t here = g.ringBefore + g.batchDwords - g.levels[0].packetEnd;
+    // Asked for at a place a reading had passed: it read this draw and did
+    // not name the pipeline the draw then asked for.
+    if (fresh && a.valid && here <= a.ringAt) a.counts.passed++;
+    const bool begun = fresh || !a.valid || here > a.ringAt;
+    if (begun)
+    {
+        a.counts.readings++;
+        ReadAheadFromHere();
+    }
+    // The ring from where the reading ended to where the title has written since.
+    const uint32_t written = uint32_t(*GuestPtr<be32>(kCpRbWptr)) & g.ringMask;
+    if (written != a.ringIndex)
+    {
+        const uint32_t dwords = (written - a.ringIndex) & g.ringMask;
+        Source more{ g.ringBase, a.ringIndex, g.ringMask, dwords };
+        ReadAhead(more, 0);
+        a.ringIndex = written;
+        a.ringAt += dwords;
+        // Carried on: what a reading begun at an earlier call left unread.
+        if (!begun) a.counts.carriedOn++;
+    }
+    if (a.work > kAheadWorkLimit) a.counts.cutShort++;
+}
+
+gpu::detail::LookAheadCounts gpu::detail::LookAheadSoFar() { return a.counts; }
+
+bool gpu::detail::LookAheadReadHere()
+{
+    return a.valid && g.levelCount && g.ringBefore + g.batchDwords - g.levels[0].packetEnd <= a.ringAt;
+}
+
+namespace
+{
+    constexpr uint32_t kProcessorMagic = 0x54535043;   // "CPST"
+
+    void Put(std::vector<uint8_t>& out, const void* bytes, size_t size)
+    {
+        const uint8_t* from = static_cast<const uint8_t*>(bytes);
+        out.insert(out.end(), from, from + size);
+    }
+    template <typename T> void Put(std::vector<uint8_t>& out, T value) { Put(out, &value, sizeof value); }
+
+    struct Taking
+    {
+        const uint8_t* at;
+        size_t left;
+        bool Take(void* into, size_t size)
+        {
+            if (size > left) return false;
+            std::memcpy(into, at, size);
+            at += size;
+            left -= size;
+            return true;
+        }
+        template <typename T> bool Take(T& value) { return Take(&value, sizeof value); }
+    };
+}
+
+void gpu::detail::SaveProcessor(std::vector<uint8_t>& out)
+{
+    Put(out, kProcessorMagic);
+    Put(out, uint32_t(gpu::kRegisterCount));
+    Put(out, g.registers.values, sizeof g.registers.values);
+    Put(out, g.binSelect);
+    Put(out, g.binMask);
+    Put(out, uint32_t(g.idleSinceDraw));
+    for (uint32_t type = 0; type < 2; type++)
+    {
+        const std::vector<uint32_t>* code = g.shader[type];
+        Put(out, g.shaderHash[type]);
+        Put(out, uint32_t(code ? code->size() : 0));
+        if (code && !code->empty()) Put(out, code->data(), code->size() * 4);
+    }
+    std::lock_guard<std::mutex> guard(g.displayLutLock);
+    Put(out, uint32_t(g.displayLutReady.load(std::memory_order_relaxed)));
+    Put(out, g.displayLut, sizeof g.displayLut);
+    Put(out, g.displayLutPending, sizeof g.displayLutPending);
+}
+
+bool gpu::detail::RestoreProcessor(const uint8_t* bytes, size_t size)
+{
+    Taking in{ bytes, size };
+    uint32_t magic = 0, count = 0, idle = 0;
+    if (!in.Take(magic) || !in.Take(count) || magic != kProcessorMagic || count != gpu::kRegisterCount) return false;
+    if (!in.Take(g.registers.values, sizeof g.registers.values)) return false;
+    // Every block stamped afresh: nothing kept by a stamp is the file's now.
+    const uint64_t stamp = ++g.registers.writes;
+    for (uint64_t& block : g.registers.stamps) block = stamp;
+    if (!in.Take(g.binSelect) || !in.Take(g.binMask) || !in.Take(idle)) return false;
+    g.idleSinceDraw = idle != 0;
+    for (uint32_t type = 0; type < 2; type++)
+    {
+        uint32_t words = 0;
+        if (!in.Take(g.shaderHash[type]) || !in.Take(words) || words > (64u << 10)) return false;
+        std::vector<uint32_t>& kept = g.immediate[type];
+        kept.resize(words);
+        if (words && !in.Take(kept.data(), size_t(words) * 4)) return false;
+        g.shader[type] = words ? &kept : nullptr;
+        // The file's microcode is no entry of `loads` (the look-ahead's).
+        g.loadedNow[type] = nullptr;
+    }
+    uint32_t ready = 0;
+    std::lock_guard<std::mutex> guard(g.displayLutLock);
+    if (!in.Take(ready) || !in.Take(g.displayLut, sizeof g.displayLut) ||
+        !in.Take(g.displayLutPending, sizeof g.displayLutPending))
+        return false;
+    g.displayLutReady.store(ready != 0, std::memory_order_release);
+    return true;
+}
+
+void gpu::detail::SetReplaying(bool on) { g.replaying = on; }
+uint64_t gpu::detail::SwapsParsed() { return g.swapsParsed; }
+uint64_t gpu::detail::DrawPackets() { return g.drawPackets; }
 
 uint32_t gpu::detail::RegisterOrAperture(uint32_t index)
 {
@@ -1045,7 +1702,7 @@ void gpu::detail::SetCurrentDrawStage(const char* stage)
 bool gpu::detail::Rendering()
 {
     static const bool on = !diag::Text("MW2_RENDER") || diag::Flag("MW2_RENDER");
-    return on;
+    return on && !g.darkFrame;
 }
 
 void gpu::detail::WritePhysical(uint32_t physicalAddress, uint32_t value)
@@ -1082,6 +1739,8 @@ void gpu::detail::ReportCommandProcessor()
          (unsigned long long)g.buffers.load(), (unsigned long long)g.implausibleBuffers.load(),
          (unsigned long long)g.batchesAbandoned.load(), (unsigned long long)g.padding.load(),
          (unsigned long long)g.unknownOpcodes);
+    LOGI("gpu: the longest indirect buffer run was %u dwords, the longest refused %u", g.longestBuffer,
+         g.longestRefused);
     LOGI("gpu: %zu distinct shaders loaded, %llu loads refused as inconsistent",
          g.shadersSeen.size(), (unsigned long long)g.shaderLoadsRefused.load());
     LOGI("gpu: predicated packets: %llu run, %llu skipped", (unsigned long long)g.predicatedRun.load(),

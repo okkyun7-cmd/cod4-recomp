@@ -134,6 +134,7 @@ What the runtime needed beside the table:
 | The pad walks, turns and fires in Semper Fi (`MW2_INPUT_SCRIPT`, 280 s): past the rescue the view moves through the village under the script's sticks; the level writes `Start Level Save`, `AUTOSAVE_LEVELSTART` and `AUTOSAVE_AUTOSAVE`; no unimplemented import, no guest fault | **verified** | `pc-mak-played-sheet.png`, `pc-mak-played.log` |
 | Resume Game: Solo, Resume Game, "Resume Game? Yes" loads the save (`G_LoadGame`) and Semper Fi plays on | **verified** | `pc-resume-game-sheet.png`, `pc-resume-game.log` |
 | Resume Game goes back to the checkpoint (`runtime/checkpoint_save.cpp`, [saves.md](saves.md#advanced-warfares-checkpoints)). Before: only `Start Level Save` reached the device, the autosaves were committed in memory, and Resume Game in a later run began Semper Fi at its opening (`viewpos` -9867 -19116 108; this is what the row above saw without telling the two apart). Now each commit is written (`content: a checkpoint was committed; writing it to the save device`, 5 ms): `AUTOSAVE_AUTOSAVE` at 168 s with the player at -10089 -19110 108, the run ended, and Resume Game in the next puts the player there | **verified** | `D:\recomp\WawSave\pc0\runs` (before), `pc1\runs` (after): `A.log`, `B.log` |
+| A checkpoint made at a level's start (`AUTOSAVE_LEVELSTART`, 8 s after the level's start save) cannot be resumed: Resume Game ends in "Unable to read from memory device" at `mak`'s load (C0262; the update gate's Thor and Flip, the old app too). Cause: the save's client half (`sub_822C5950`, 85 ms after the commit) was not in the file `checkpoint_save.cpp` wrote at the commit (header length B 0, 4 bytes), and the title's read of 0 bytes is its device error (`sub_822AD2A0`). The later checkpoints (`SaveGameNoCommit`, `CommitSave`) were whole, which is why the row above held. Now the file waits for the client's half (`checkpoint_gate.h`), and an unreadable package is replaced by its backup at the mount (`kernel/save_mend.cpp`) | **verified** on Windows: the Thor's own saves before (reads 1,112, 681,419, 0, then `Com_Error(1) ... GAME_SAVE_UNABLE_TO_READ_FROM_DEVICE`) and after (repaired at the mount, Semper Fi loads from the 1,163,177-byte save; the next checkpoint written with both halves, 1,112 + 681,324 + 521,347 bytes, and resumed from); **verified** on the K56: a fresh checkpoint written whole (1,112 + 682,526 + 494,300 bytes) and resumed into the opening scene, the Thor's broken save put right at the mount and played from, the same save with no backup refused without an error | `D:\recomp\WawSaveRead\evidence\pc`, `...\evidence\k56` |
 | A second level, Eviction (`devmap ber2`, 150 s): the briefing movie, the level, the PPSh fires under the script (284 to 71 rounds), 55 to 60 presents a second; no unimplemented import | **verified** | `pc-ber2-eviction-sheet.png`, `pc-ber2-eviction.log` |
 | Nazi Zombies, Nacht der Untoten (`MW2_CONSOLE="26:devmap nazi_zombie_prototype"`, driven with `MW2_INPUT_LIVE`): the level starts with 500 points and round 1; zombies come through the windows and attack; knife kills (130) and pistol hits (10) add points, 500 to 3130; rounds 1 to 4 on the tally; an Insta-Kill is picked up and counts down; the pistol fires and reloads (32 to 24 rounds). 58 to 60 presents a second in play | **verified** | `pc-zombies-rounds-sheet.png`, `pc-zombies-rounds.log` |
 | Zombies: buying. A step back from the "Help" door the prompt "Press & hold X to Open Door [Cost: 1000]" is drawn; with 1020 points X held there opens the door, 20 points are left and the next room is entered (`setviewpos 190 540 61 100 0`; pressed against the door itself there is no prompt, which is what an earlier try met) | **verified** | `pc-zombies-door-bought-sheet.png`, `pc-zombies-door-bought.log` |
@@ -191,6 +192,81 @@ executables beside it, `options.txt`), `MW2_REPORT=1`:
 The app's unit tests run for this flavour as for the others
 (`gradlew :app:testWawTu0DebugUnitTest`).
 
+### Looking by touch and by mouse (waw#2, 2 December 2026)
+
+`runtime/mouse_look.cpp`'s hook on `AimAssist_UpdateGamePadInput` (the function
+`CL_GamepadMove` gives the view's two angles to once a frame) is defined for both
+executables in `runtime/title.h`, so a finger, the gyroscope and the Windows mouse
+turn the view by an angle, as in the other ports. Until then World at War's touch
+look drove the right stick (waw-recomp#2).
+
+| | State | Evidence |
+|---|---|---|
+| The function, found by its shape in the two recompiled trees (the 5 `mr r4,rX; mr r3,rY` calls after two float copies input +4, +16 to output +0, +4 and a local client x 3644): campaign `sub_820D24D0`, multiplayer `sub_821252A8`, one caller each (`CL_GamepadMove`, `sub_822C8CF0` and `sub_821ADF78`, which also call `CL_ControllerOf` and `Gamepad_Settings`) | **derived**, then **verified** by the rows below | `D:\recomp\WawTouchLook\scratch\find_pattern2.py` |
+| The turn rates (`sub_820D17A8`, MP `sub_821245A0`): zoom factor at +96 of the state, sight blend at +104, the Sensitivity option at +4 of the controller's settings (campaign `sub_822CB610` and `sub_82294C68`, multiplayer `sub_821B2848` and `sub_822D4EC0`) | **derived**; the zoom is **verified** (0.9063 in Zombies and Semper Fi, 0.732 in Dome, as the `look:` lines say) | `ev\flip-look-*\game.log` |
+| Retroid Pocket Flip 2 (Adreno 650, 60 Hz), `tools/touch_look.py` waw-zombies, waw-campaign (Semper Fi) and waw-bots (Dome): 2 cm turned 25.96 of 25.96 asked at 2 s, 0.3 s and 0.06 s, right and left; 1 cm 13.02; 1 mm over 1 s 1.28; ten there and back 0.000 left over, ten seconds untouched 0.000; aiming 11.76 of 12.98 (zoom 0.9063), Dome 9.50 (0.732); Fire held and dragged -24.4 right, 12.2 down; the movement waited 17 to 27 ms | **verified** | `D:\recomp\WawTouchLook\ev\flip-look-waw-zombies`, `flip-look-waw-campaign`, `flip-look-waw-bots` (`run.log`, `report.json`, `game.log`) |
+| Windows (`waw.exe`, `wawmp.exe`; `MW2_TRACE_LOOK=1`, `MW2_INPUT_SCRIPT` `turn<dx>/<dy>`): Dome, 1000 counts right 110.0000 degrees, 300 down 33.0000, with the sights up (zoom 0.732) 80.52; Nazi Zombies 109.2 and 32.7 (its first 1000 counts turned 63: pending counts older than a quarter second are dropped, and the level was still hitching at the start of play: inferred, not rerun); the Sensitivity option read as 1.0. Dome's dumped frames turn with the angles (right, back, down, the sights up) | **verified** | `ev\pc\mpdome3\run.log`, `sheet.png`; `ev\pc\zombies\run.log` (`MW2_NETWORK=lan`, `MW2_NAME` for the multiplayer: without them the match ends in `XBOXLIVE_SIGNEDOUTOFLIVE` or stays at the team menu) |
+| `T_AimAssist_TurnByStick` | **not needed, derived**: no script builtin reads the right stick (`getnormalizedmovement` is in the table, `getnormalizedcameramovement` is not; the helicopter dvars are Call of Duty 4's too), and a turret's or a vehicle's view comes from the view's angles, which the hook feeds. Not played: the tank, the PBY and the turret scenes | |
+
+The APK that was run on the phone (`com.waw.recomp.wtl`) was built before
+`T_CL_ControllerOf` and `T_Gamepad_Settings` were added; they are reached only
+by the mouse (Windows), so a phone cannot tell.
+
+### Trees and the ocean (waw#1, 2 December 2026): not Adreno 8xx alone
+
+The reports (POCO F7, a Snapdragon 8 Gen 3 handheld, App 0.1.2: "the trees and the
+ocean are not rendering correctly", several drivers tried) were looked at with
+the same camera on the Flip 2 (Adreno 650, Turnip 27.0.0-R2) and the PC (RTX 5080):
+Semper Fi at night (`setviewpos -10089 -19110 108 <yaw> 0`, yaw 0 to 315 by 45) and
+Little Resistance's landing run (a scripted view, daylight).
+
+- **PC**: the palms and banana plants are blown out white with a glow along the
+  fronds, at night and by day; the night sea (yaw 135 and 180) looks as the Flip's.
+- **Flip 2, night**: the same palms are dark and plausible.
+- **Flip 2, daylight (Little Resistance)**: the beach palms are pale with black
+  outlines, like ink, and the surf is white; the PC has the same scene with white
+  glowing palms. Neither is the game's picture (the palms should be green).
+- So the foliage picture is wrong on the PC and, in daylight, on the Flip: it is
+  not specific to Adreno 8xx or to a Turnip build, and it can be worked on from the
+  PC. One of the two reporters has an Adreno 750, a 7xx like the Thor's 740.
+- Leads, **inferred, none tried**: the renderer reads the alpha-to-mask bit
+  (`RB_COLORCONTROL` bit 4) only to decide whether a draw has colour
+  (`WritesNoColour`) and sets no `alphaToCoverageEnable` in any pipeline, and
+  Android runs with `MW2_NO_MSAA=1`; the alpha test is a pixel-shader specialization
+  (`renderer_draw.cpp`); guest colour format 3 (2_10_10_10 float, range to 31.9) is
+  listed in [rendering.md](rendering.md) as `A2B10G10R10_UNORM`, so values over 1
+  clip where the title expects them; pale fronds with black edges are what the
+  alpha-tested leaf textures look like when their transparent white texels show;
+  `MW2_SKIP_SHADER` / `MW2_ONLY_SHADER` on the pixel shaders that `kill`, with the
+  frames below, is the way to find the draws.
+- Pictures: `D:\recomp\WawTouchLook\ev\flip-scan` and `ev\pc\scan` (`sheet.png`,
+  `pc_scan###.png`), `ev\trees_pc_vs_flip_scan225.png`, `ev\pel1_pc_vs_flip.png`,
+  `ev\flip-pel1`, `ev\pc\pel1\frames` (landing run, frames 6720 to 7140).
+- **Found, 2 December 2026 (branch `waw-ocean`, Windows)**: none of the leads
+  above. Three faults of the shared renderer, the first of which is the palms'
+  cause as well:
+  - A vector `kill` whose instruction names no register was not built
+    (`xenos::Alu::VectorActs`). The sea's program `680f607b` ends in one for
+    the pixels past its fade distance, which were written black: the dark
+    band to the horizon at night. The palms' depth prepass `ac8ad35c` ends
+    in a `kill_gt` on its texture's alpha less a constant the same way, so
+    it wrote the depth of whole cards.
+  - The 256x150 surface the sea's reflection is blended into (EDRAM tile
+    2008) was never cleared: D3D's `Clear` of it is a depth-only rectangle
+    over 240x144 and strips in colour with clipping off at z -3.7e-9, and
+    neither reached the image. Each frame was blended over the last frame's
+    bloom, drawn into the same surface: the white surf by day.
+  - The wide half of the scene's clearing pair went into the shadow maps' 1x
+    surface at the same tile and pitch; the scene's own was cleared over 64
+    columns.
+  - Switched off one at a time in a test build (Little Resistance's landing
+    and the Semper Fi beach): without the kill the far sea is black; without
+    the partial clear the surf is white; the strips' clamp and the pair's
+    rule change nothing that shows in those views (the strips are the
+    surface's last 16 columns and 6 rows, and the scene is drawn over whole
+    every frame) and are what the console does.
+  - Pictures and traces: `D:\recomp\WawOcean\ev` (`README.txt`).
+
 ## Open, in order
 
 1. Co-op: split-screen Zombies with a second controller in a player's
@@ -227,8 +303,21 @@ The app's unit tests run for this flavour as for the others
    116.5 frames a second over five runs against 112.8 over three without,
    and a third to a fifth of the time under 108 (the table above). The
    main thread's own wait for its jobs (sub_8242CDC8) still goes round;
-   other waits before a worker sleeps (20, 500 microseconds) and the
-   multiplayer's executable were not measured.
+   other waits before a worker sleeps (20, 500 microseconds) were not
+   measured.
+   The multiplayer's executable has the same loop (sub_82413120 calls
+   sub_82412E58 for ever; the lap, the add function sub_824131C0 and the
+   queues at 0x85FEBD00 are the campaign's, found by their instructions,
+   `runtime/title.h`) and had no hook: held with the screen off, both workers
+   took 99% of a core each (199% of the game's process on the AYN Thor, in a
+   match with bots and in the menu after it). Its lap's first line now holds
+   them while the game is held (`runtime/waw_job_wait.cpp`,
+   `tests/waw_job_wait_test.cpp`); the idle wait stays off there, so in play
+   they go round as before: 85% of a core each in a match with bots (84.8 and
+   84.8 over 12 s) and 87% each in its menu, two cores of heat for every
+   multiplayer player. A sleeping wait there would have to end at the same
+   place the campaign's does (`T_Job_Add`'s count of entries), and was not
+   measured.
 4. Done: the launcher's report target is World at War's own repository
    and form option (`launcher/report.cpp`, compiled with this title's
    defines; the repository is private until the owner releases it).

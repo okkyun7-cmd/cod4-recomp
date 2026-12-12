@@ -81,6 +81,13 @@
 #define MW2_TITLE_NAME  "AW multiplayer (title update 17)"
 #define T_ENTRY_POINT   0x82145960u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_82440708 waits on after its Sleep(0) when
+// the processor it is on is 1. The reset is not a thunk here but inline, in
+// the worker's loop (sub_8227ED18, `if (worker == 2)`) and in sub_82294830.
+#define T_DATA_Processor1Free  0x83B2E6D0u
+
 #define T_Com_Error            82450EF8   // the first eight instructions of the disc's; of the functions that leave by longjmp (821ED5F0) the one with 592 callers
 #define T_Cbuf_AddText         82472B80   // the disc's first twelve instructions, and the same "p<digit> " prefix parse (112, 80, 48, 50, 32)
 #define T_D3D_Present          82119608   // the disc's, instruction for instruction (2096 bytes)
@@ -326,6 +333,19 @@
 #define T_Live_VerifySignedFile 8256A100  // the multiplayer's below
 #define T_D3D_Present          826EAD10   // the one caller of VdSwap
 #define T_D3D_ArenaWait        826F0530
+// The routines every shader the title loads goes through (shader_preload.cpp),
+// in title update 5's executable (the one this block is of): sub_826EF850 is
+// Modern Warfare 3's sub_820984F0 word for word (the leaf of fourteen that
+// clears the 40-byte resource header and stores the program at +24), and
+// sub_826FC948 its sub_820A4468 (393 instructions, equal but for what the
+// linker fills, with the four large immediates 22413312, 3145728,
+// -1077542912 and -1077936128), each the only match in the image and called
+// from three places. Handed over for the app's list of the pipelines a level
+// is known to be drawn with (T_SHADERS_KNOWN, gpu/vulkan/known_pipelines.h);
+// where no list is in use nothing is done with them, as before.
+#define T_D3D_InitPixelShader  826EF850
+#define T_D3D_PatchVertexFetches 826FC948
+#define T_SHADERS_KNOWN        1
 #define T_DEV_PresentInterval  14000u     // the flip packet writer, sub_826EA850
 #define T_DEV_ProgressBlock    11024u
 // The streamed images' move, as the multiplayer's: the same function with
@@ -511,6 +531,25 @@
 #define MW2_TITLE_NAME  "Ghosts multiplayer"
 #define T_ENTRY_POINT   0x826CF8A8u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what the database thread's yield, sub_82437600, waits
+// on after its Sleep(0) when the processor it is on is 1. sub_82437718 resets
+// it and sub_82437728 sets it, from the worker's loop (sub_8262AEF8, `if
+// (worker == 2)`), sub_8260F4D8 and sub_826121B8.
+#define T_DATA_Processor1Free  0x835343A4u
+// The Lua menus' garbage collection on a worker (worker command 0x22, which
+// sub_821BADA8 queues from the main thread when it can take the menus'
+// critical section, number 0x2A, without waiting): it enters that critical
+// section and waits for it (sub_821AA700). Where a thread waits for work to
+// be queued: the worker's loop between its release of the hold and its
+// taking it, and any thread that waits for a job of its own. And the yield
+// above, where a thread on hardware thread 1 stops while the hold is taken.
+// All three for MW2_DEBUG_LUI_JOB_HOLD (processor_share.cpp).
+#define T_LUI_WorkerJob        821E8DF8
+#define T_Job_WakeWait         824375A8
+#define T_DB_Yield             82437600
+
 #define T_Com_Error            82427FB0   // 0.996 of the campaign's
 #define T_Cbuf_AddText         82414A80   // the campaign's, 1.00
 #define T_Lua_Error            82172168   // the campaign's, 1.00; 855 callers (its twin sub_821720B0 has 147)
@@ -627,6 +666,16 @@
 #define MW2_TITLE_NAME  "Ghosts campaign"
 #define T_ENTRY_POINT   0x825B6D48u          // the XEX header's ENTRY_POINT
 
+// As the multiplayer's: the handle sub_823CE778 waits on, reset by
+// sub_823CE890 from the worker's loop (sub_8255B810, `if (worker == 2)`),
+// sub_82540598 and sub_82543240; the Lua menus' garbage collection, the
+// multiplayer's sub_821E8DF8 instruction for instruction; the wait for
+// work, called at the same place of the worker's loop; and the yield.
+#define T_DATA_Processor1Free  0x839422F8u
+#define T_LUI_WorkerJob        821B12E0
+#define T_Job_WakeWait         823CE720
+#define T_DB_Yield             823CE778
+
 // the engine
 #define T_Com_Error            823C7F80   // AW's sub_82417C20, 1.00
 #define T_Cbuf_AddText         823BC588   // AW's sub_82408B70, 1.00
@@ -695,6 +744,16 @@
 #define T_AimAssist_UpdateInput 82118E40   // (input, output)
 #define T_DATA_AimAssistStatePtr  0x82794428u
 #define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+// The part of it that turns the view by the right stick, as Advanced
+// Warfare's (the third thing it calls; (input, output), the stick the pitch
+// axis at +12 of the input and the yaw axis at +24, the angles in the output
+// at +0 and +4, the rate it works up left in the aim assist state at +288 and
+// +292). The opening of Loki asks the player for the right stick in a
+// scripted struggle ("Use RS to aim and RT to fire"), which a finger's angle
+// does not answer (C0131). The multiplayer's executable was not looked at.
+#define T_AimAssist_TurnByStick 82117E78   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    12u
+#define T_AIM_INPUT_YAW_AXIS      24u
 
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
@@ -708,6 +767,13 @@
 
 #define MW2_TITLE_NAME  "AW multiplayer"
 #define T_ENTRY_POINT   0x8213A6D0u          // the XEX header's ENTRY_POINT
+
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_82471920 waits on after its Sleep(0) when
+// the processor it is on is 1. The reset is inline, in the worker's loop
+// (sub_8227E230, `if (worker == 2)`) and in sub_82295DB0.
+#define T_DATA_Processor1Free  0x839DB034u
 
 // The campaign's entries below, each found in this executable from the
 // campaign's function: the D3D9 ones match instruction for instruction.
@@ -930,6 +996,20 @@
 #define MW2_TITLE_NAME  "AW campaign"
 #define T_ENTRY_POINT   0x8263ED28u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_8241FF70 waits on after its Sleep(0) when
+// the processor it is on is 1; sub_82420088 resets it, from the worker's
+// loop (sub_825E1870, `if (worker == 2)`), sub_825C2790 and sub_825C2940.
+// And the Lua menus' garbage collection on a worker, which enters the menus'
+// critical section and waits for it (Ghosts' sub_821E8DF8 with one more
+// check), the wait for work, called at the same place of the worker's
+// loop, and the yield.
+#define T_DATA_Processor1Free  0x83EF9364u
+#define T_LUI_WorkerJob        821C8D78
+#define T_Job_WakeWait         8241FF18
+#define T_DB_Yield             8241FF70
+
 // the engine
 // MW3's sub_8229D688 (0.99 of its instructions' kinds in order): (code,
 // format, ...), a format buffer and longjmp.
@@ -986,6 +1066,17 @@
 // MW3's sub_8209B5E8 instruction for instruction (and MW2's, by
 // tools/port_hooks.py): the first load is [device+11024].
 #define T_D3D_ArenaWait        820DD7F8
+// The routines every shader the title loads goes through (shader_preload.cpp):
+// sub_820DB2B8 is MW3's sub_820984F0 word for word (the leaf of fourteen),
+// called from two places, and sub_820E54C0 its sub_820A4468 (393
+// instructions, equal but for what the linker fills, with its four large
+// immediates), called from three, each the only match in the image. For the
+// app's list of a level's pipelines (T_SHADERS_KNOWN,
+// gpu/vulkan/known_pipelines.h); where no list is in use nothing is done with
+// the programs, as before the title had the hooks.
+#define T_D3D_InitPixelShader  820DB2B8
+#define T_D3D_PatchVertexFetches 820E54C0
+#define T_SHADERS_KNOWN        1
 // The device structure, from the flip packet writer (sub_820D82E8, MW3's
 // sub_820A11B8), which reads 11028, the present interval, 12284 (MW3: 12156),
 // 11028 and 11069 in MW3's order.
@@ -1225,6 +1316,18 @@
 #define T_USERCMD_WEAPON_SHIFT    24u
 #define T_USERCMD_MOVE            0x16u
 
+// The view turned by an angle (mouse_look.cpp), as the campaign's block
+// below has it: AimAssist_UpdateGamePadInput is sub_821252A8, called by
+// CL_GamepadMove (sub_821ADF78), the first client's aim assist state is at
+// 8249E190 and its turn rates (sub_821245A0) read the Sensitivity option out
+// of the settings of the controller the local client is on.
+#define T_AimAssist_UpdateInput 821252A8   // (input, output)
+#define T_AIM_INPUT_LOCAL_CLIENT  40u
+#define T_DATA_AimAssistState     0x8249E190u
+#define T_AIMASSIST_FOV_SCALE     96u
+#define T_CL_ControllerOf       821B2848   // (local client) -> its controller, -1 for none
+#define T_Gamepad_Settings      822D4EC0   // (controller) -> its settings, the Sensitivity option at +4
+
 // Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL), as Call of Duty 4's
 // multiplayer has them: the one caller of the three operators, the stat read
 // of `stat` (inlined in that caller here) and `statRangeAnyBitsSet`
@@ -1252,6 +1355,36 @@
 #define T_SV_GetClientStat        8227F8A8   // (client, index) -> value
 #define T_DATA_ScrVmFrame         0x85BB3FA4u
 #define T_SCR_OP_UnsignedShort    0x06u
+// The effects' budget (effect_limit.cpp), the campaign's below. D3D's
+// D3DDevice_GetCounter (device, counter) -> f1, the jump to sub_820DC400 the
+// title calls: counter 1 is D3DCOUNTER_FRAMESPERSECOND, the timebase's 50 MHz
+// over the ticks between the last two swaps (device+21588 over +21576, set by
+// sub_820DD058). The back end (sub_823F4810) asks it once a frame, and a
+// 3600-frame average (sub_821BD5E8) is the only other caller.
+#define T_D3D_GetCounter          820DD338
+// (share in f1): the share of the effects' elements to leave out, 0 to 1,
+// mixed a tenth into the share kept at T_DATA_EffectLimitShare; the elements'
+// draw (sub_821FCBF0) leaves out those whose number is under it.
+#define T_R_SetEffectLimit        821FEF60
+#define T_DATA_EffectLimitShare   0x82B57084u
+// What the last frame's query around the effects' draw list counted.
+#define T_DATA_EffectLimitPixels  0x85DBB9D4u
+// The job system (waw_job_wait.cpp), the campaign's below. The multiplayer's
+// worker thread (sub_82413120) calls T_Job_WorkerLap for ever, as the
+// campaign's (sub_8242CEA0) does, and its 27 queues are the same: the two
+// functions below are the campaign's sub_8242CBD8 and sub_8242CF40, each the
+// only function of the multiplayer's with the same instructions, and the
+// queues' base is where the lap and T_Job_Add both put it (0x85FF0000 less
+// 17152; the campaign's is 0x84E72880).
+#define T_Job_WorkerLap        82412E58
+#define T_Job_Add              824131C0
+// T_Job_Help is the campaign's sub_8242CCA8 (the wait for jobs, below): sub_82412F28 here, the only function with the same
+// instructions and the same 288 bytes (tools/find_in_title.py's signature, over the two images).
+#define T_Job_Help             82412F28
+#define T_JOB_QUEUES           0x85FEBD00u
+#define T_JOB_QUEUE_COUNT      27u
+#define T_JOB_QUEUE_BYTES      128u
+#define T_JOB_QUEUE_READY      16u
 
 #elif defined(WAW_TITLE)
 
@@ -1293,6 +1426,13 @@
 // middle of a frame; found in a two-player split screen of Nazi Zombies,
 // which stood here for good as the level began (a single view never came).
 #define T_D3D_QueryWait        82405778
+// The effects' budget (effect_limit.cpp), as in the multiplayer: the
+// back end is sub_82406C70, the average's function sub_82145560, the
+// elements' share is read in the same way.
+#define T_D3D_GetCounter       8235AFD0
+#define T_R_SetEffectLimit     82170908
+#define T_DATA_EffectLimitShare   0x828D5854u
+#define T_DATA_EffectLimitPixels  0x84C37754u
 // The job system (waw_job_wait.cpp). A worker thread (sub_8242CEA0) calls
 // T_Job_WorkerLap for ever: it clears the workers' event (sub_822410A8,
 // NtClearEvent) and takes what the 27 queues hold (sub_8242C870) until a
@@ -1301,6 +1441,11 @@
 // queue's +16, which is what a lap reads. The queues are 128 bytes each.
 #define T_Job_WorkerLap        8242CBD8
 #define T_Job_Add              8242CF40
+// T_Job_Help (predicate): the wait a thread makes for jobs it needs done. sub_8242CDC8 (the multiplayer's sub_82413048)
+// calls it for ever, between two looks at the predicate it was given; it clears the workers' event (sub_822410A8), takes
+// what the queues hold the way a lap does and answers whether the predicate is met. No call of that loop waits, sleeps or
+// yields, so the thread is in it for as long as the jobs it waits for are not done.
+#define T_Job_Help             8242CCA8
 #define T_JOB_QUEUES           0x84E72880u
 #define T_JOB_QUEUE_COUNT      27u
 #define T_JOB_QUEUE_BYTES      128u
@@ -1338,6 +1483,39 @@
 // checkpoint, the one file on the device, which Resume Game loads; unhooked,
 // a match wrote nothing. A request whose name begins so stays in memory.
 #define T_SAVE_NAME_KEPT_IN_MEMORY "autosave\\nazi_zombie"
+// A save is made in two halves, and the file holds both. The server's (the
+// game's state: entities, scripts) is put in the save's first buffer by the
+// request itself (sub_821CE550). The client's (the effects, the HUD and the
+// rest it keeps) is put in the second buffer by the client's own frame
+// (sub_8212C8A8 calls sub_822C5950 when the server's command to save has
+// reached it, a frame or more after the request): it plays the client's
+// state into the buffer at +0x8050 of the newest save (sub_82212518 while
+// sv_running), puts that length in the save's header and sets the byte at
+// +0x10500, which stays set until the next save in the object begins
+// (sub_822127A0 clears it). A request that writes (flag 4) waits for the
+// byte (sub_821CBAD0 writes a pending save once it is set); the write of
+// `savegame_lastcommit` (sub_822472B0, sub_82213168) does not look. A script's
+// SaveGame commits in the call that finishes the request, before the client's
+// half is made, and on the console the command comes much later (Save and
+// Quit); written the moment the commit was told, the file had a second
+// buffer of 4 bytes and a header that gave its length as 0, which the title
+// cannot read back: it asks for the 0 bytes and takes the answer "nothing
+// read" for a failed device (sub_822AD2A0, GAME_SAVE_UNABLE_TO_READ_FROM_DEVICE
+// from sub_82212180, called by the loader sub_82212C88).
+#define T_CL_SaveClientPart    822C5950
+#define T_SAVE_CLIENT_PART_DONE 0x10500u
+// The file the loader (sub_82212C88) takes: a header of 1112 bytes (its first
+// word the version, 294) then the two buffers, each read whole, in the
+// lengths the header gives at +1104 and +1108 (at most 0x140000 and
+// 0x100000 bytes; a length of 0 is a read of 0 bytes, which fails). Its
+// package is `savegame.svg`, and so is the file in it.
+#define T_SAVE_FILE_NAME       "savegame.svg"
+#define T_SAVE_FILE_VERSION    294u
+#define T_SAVE_FILE_HEADER     1112u
+#define T_SAVE_FILE_LENGTH_A   1104u
+#define T_SAVE_FILE_LENGTH_B   1108u
+#define T_SAVE_FILE_MAX_A      0x140000u
+#define T_SAVE_FILE_MAX_B      0x100000u
 
 // the kernel's data imports: the image's own import records, found by their
 // (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
@@ -1352,6 +1530,26 @@
 #define T_CLIENT_VALID            0u
 #define T_CLIENT_ORIGIN           0u
 #define T_CLIENT_ANGLES           0u
+
+// ---- the view turned by an angle (mouse_look.cpp) ----
+// As Call of Duty 4's block has it, in the next branch of the same engine:
+// AimAssist_UpdateGamePadInput (sub_820D24D0, called by CL_GamepadMove,
+// sub_822C8CF0) has the same input (the pitch at +4, the yaw at +16 and the
+// local client at +40) and output (the pitch at +0, the yaw at +4). Found by
+// its shape, as no run of Call of Duty 4's instructions matches it: the two
+// floats copied from the input to the output, the local client times 3644
+// (Call of Duty 4: 3636) into the aim assist states at 824BDA10, and five
+// functions called after it with (input, output). The first of them
+// (sub_820D17A8) is the turn rates: it blends the hip's and the sight's by
+// how far the sight is up (+104), multiplies the result by the zoom factor
+// at +96 and by the Sensitivity option, which it reads out of the settings
+// of the controller the local client is on (the two functions below).
+#define T_AimAssist_UpdateInput 820D24D0   // (input, output)
+#define T_AIM_INPUT_LOCAL_CLIENT  40u
+#define T_DATA_AimAssistState     0x824BDA10u
+#define T_AIMASSIST_FOV_SCALE     96u
+#define T_CL_ControllerOf       822CB610   // (local client) -> its controller, -1 for none
+#define T_Gamepad_Settings      82294C68   // (controller) -> its settings, the Sensitivity option at +4
 
 // Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL): the menus' operators as the
 // multiplayer's block has them, found the same way; the co-op lobbies read
@@ -1405,11 +1603,41 @@
 // once with their size (tools/port_hooks.py, 276 bytes).
 #define T_Cbuf_AddText         823481C0
 
+// The job system (jq_wait.cpp), as the campaign's below: its T_JQ_Run
+// (sub_82545308) and T_JQ_PopBatch (sub_825450A8) here, the same 195 and 152
+// instructions but for the addresses of their globals and the targets of
+// their branches, and the worker's loop that calls the first with `once` 0
+// (the campaign's sub_82545888 is sub_8259ED58). Without them a match's two
+// workers went round their batches at 92% of a core each on a K56.
+#define T_JQ_Run               8259E7D8
+#define T_JQ_PopBatch          8259E578
+#define T_JQ_BATCH_MODULE      0x0Cu
+#define T_JQ_BATCH_COUNTER     0x14u
+#define T_JQ_BATCH_VALUE       0x18u
+
+// The sound engine's pool of voice states (sub_824A9A38 takes one, a 180-byte
+// entry of 222, or says "ran out of voice states" through T_Com_Error): the
+// guest address of the count in use.
+#define T_VOICE_STATES_IN_USE  0x827A6230u
+#define T_VOICE_STATES         222
+
 // the D3D9 library (XDK 11626, the link-time-optimised build). The one caller
 // of VdSwap.
 #define T_D3D_Present          82145CC8
 // MW2's sub_820B9800, matched once with its size (180 bytes).
 #define T_D3D_ArenaWait        82135BA8
+// The two routines every shader the title loads goes through
+// (shader_preload.cpp), which Modern Warfare 3's campaign has the same:
+// sub_82132B28 is its sub_820984F0 instruction for instruction (a leaf of
+// fourteen: the 40-byte resource header cleared, the program stored at +24),
+// and sub_82141E68 its sub_820A4468 (393 instructions, the same but for what
+// the linker fills). Handed over for the pipelines the app has a list of
+// (T_SHADERS_KNOWN, gpu/vulkan/known_pipelines.h), not compiled one and all:
+// where no list is in use nothing is done with them, as before this title
+// had the hooks.
+#define T_D3D_InitPixelShader  82132B28
+#define T_D3D_PatchVertexFetches 82141E68
+#define T_SHADERS_KNOWN        1
 // The device structure, from the flip packet writer (sub_82145790), which
 // reads 10900, the present interval, 12028, 10900 and 10941.
 #define T_DEV_PresentInterval  13808u
@@ -1467,6 +1695,24 @@
 #define T_AIM_STATE_ACTIVE        76u
 #define T_AIM_TURN_RATE_SCALE     172u
 
+// The view turned by an angle (mouse_look.cpp), as the campaign's block below
+// has it. AimAssist_UpdateGamePadInput is sub_82167BD8, called by
+// CL_GamepadMove (sub_8224A648), the one path to the view's angles here; the
+// aim assist's states and the turn rate scale are the field of view's above.
+// The Sensitivity option is a dvar in this engine, not the +4 of the
+// controller's settings, so T_Gamepad_Settings is not defined and the Windows
+// mouse is an angle only under MW2_TOUCH_LOOK=1.
+#define T_AimAssist_UpdateInput 82167BD8   // (input, output)
+#define T_DATA_AimAssistState     T_DATA_AimStates
+#define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+// The effects' budget (effect_limit.cpp), World at War's a title later: the
+// back end is sub_825F51E8 (its query one of two, a frame apart), the
+// average's function sub_8225E0F8, and D3D's own function sub_8213D5A0.
+#define T_D3D_GetCounter          8213E4D8
+#define T_R_SetEffectLimit        822B6EF0
+#define T_DATA_EffectLimitShare   0x82E43C50u
+#define T_DATA_EffectLimitPixels  0x84264A6Cu
+
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
 #define T_DATA_ClientStates       0u
@@ -1502,6 +1748,47 @@
 // (localClientNum, text): Modern Warfare 3's and Advanced Warfare's, matched
 // once with their size (tools/port_hooks.py, 276 bytes).
 #define T_Cbuf_AddText         8232EA30
+// The script compiler's link of a function's calls to its definition,
+// LinkThread (inst, its calls' list, the definition, far calls allowed): the
+// one user of "unknown function" with CompileError2 (sub_8243E950), which
+// the title's own Com_Error then raises without the function's name (its
+// console prints are compiled out). Its two callers, LinkFile (sub_82435E10)
+// and the compile of one script's includes (sub_8243B858), hold in r29 the
+// variable named after the function: entry (inst 1 ? 0x4002 : 0x6000) + r29
+// of the 16-byte entries at [83A13780 + inst * 128], its name in bits 8 to
+// 23 of the word at +8. A name is a canonical string, its text 4 bytes into
+// the 16-byte entry it numbers at [837B2E00 + inst * 4] (SL_ConvertToString,
+// sub_82441810).
+#define T_Scr_LinkThread       82435CC8
+#define T_DATA_ScrVariables    0x83A13780u
+#define T_DATA_ScrStrings      0x837B2E00u
+
+// The job system (jq_wait.cpp). T_JQ_Run (worker, a wait's group, once,
+// a counter to end at) pops batches with T_JQ_PopBatch (worker, group, the
+// batch out, a flag) and runs each by its module's function (the batch's
+// +0x0C the module: its name, a word, the function); a worker thread
+// (sub_82545888) calls it with `once` 0 and goes round for ever, waiting on
+// an event for a millisecond at a time only while no batch is queued at all
+// (sub_825444B8). A batch whose function answers other than 0 is put back
+// in its queue, and so is one that waits for a counter to reach a value
+// (the batch's +0x14 the counter, +0x18 the value), which the loop looks at
+// at most once in 50,000 ticks of the time base, a millisecond: either is
+// popped again at once, with no system call between. A queue is first in,
+// first out (sub_82546628 takes a batch's 0x7C bytes from its head,
+// sub_82546470 puts them at its tail), eight of them a worker, looked
+// through in their order: a batch put back is behind every batch queued
+// before it, and one queued while a worker goes round is behind the ones
+// the worker goes round.
+#define T_JQ_Run               82545308
+#define T_JQ_PopBatch          825450A8
+#define T_JQ_BATCH_MODULE      0x0Cu
+#define T_JQ_BATCH_COUNTER     0x14u
+#define T_JQ_BATCH_VALUE       0x18u
+
+// The sound engine's pool of voice states (sub_82464810 here): the guest
+// address of the count in use.
+#define T_VOICE_STATES_IN_USE  0x82733930u
+#define T_VOICE_STATES         222
 
 // the D3D9 library (XDK 11626), not the link-time-optimised build in this
 // executable. The one caller of VdSwap.
@@ -1509,6 +1796,18 @@
 // (device, position, sequence): Black Ops III's, matched once with its size
 // (152 bytes); the first load is [device+10896].
 #define T_D3D_ArenaWait        824A5938
+// The two routines every shader the title loads goes through
+// (shader_preload.cpp), as the multiplayer's above: Modern Warfare 3's
+// campaign's sub_820984F0 (a leaf of fourteen instructions, the same) and
+// sub_820A4468 (393, the same but for what the linker fills). The title's
+// loader jumps to the first from its own sub_82594EA8 (a record's object and
+// program) and D3D's CreatePixelShader calls it; the second is called by
+// Bind (sub_824B3C20, which the title's sub_825950A0 calls for each of a
+// pass's seventeen vertex shaders as it loads the pass) and by D3D's two
+// binds at a draw.
+#define T_D3D_InitPixelShader  824A2BC0
+#define T_D3D_PatchVertexFetches 824B25D8
+#define T_SHADERS_KNOWN        1
 // The device structure, from the flip packet writer (sub_824B4B30), which
 // reads 10900, the present interval, 12028, 10900 and 10941.
 #define T_DEV_PresentInterval  13808u
@@ -1613,6 +1912,34 @@
 #define T_AIM_STATE_ACTIVE        76u
 #define T_AIM_TURN_RATE_SCALE     172u
 
+// ---- the view turned by an angle (mouse_look.cpp) ----
+// AimAssist_UpdateGamePadInput is sub_82139268, called by CL_GamepadMove
+// (sub_823EBC58): the input has the angles at +4 and +16, the stick's two
+// axes at +8 (pitch) and +20 (yaw), each with its limit after it (+12, +24),
+// and the local client at +44 (mouse_look.cpp's default); the output is the
+// pitch at +0 and the yaw at +4. When a dvar is set and the word at +40 of the
+// client is not 2, CL_GamepadMove calls sub_82138A00 instead, with the same
+// input and output, which turns the view by the stick alone (sub_82138770).
+// Dead Ops Arcade's script reads the right stick (getnormalizedcameramovement,
+// sub_8226FF20) as the usercmd's two signed bytes, so a finger's turn is on
+// the stick as well (T_AimAssist_TurnByStick): the first call of the aim
+// assist, sub_82137E68, is the turn rates, which turn the output by the stick.
+#define T_AimAssist_UpdateInput 82139268   // (input, output)
+#define T_AimAssist_UpdateInputAlt 82138A00   // (input, output)
+#define T_DATA_AimAssistState     T_DATA_AimStates
+#define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+#define T_AimAssist_TurnByStick 82137E68   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    8u
+#define T_AIM_INPUT_YAW_AXIS      20u
+
+// The effects' budget (effect_limit.cpp), as in the multiplayer: the back
+// end is sub_82593498, the average's function sub_821F33B0, D3D's own
+// sub_824ABEE8.
+#define T_D3D_GetCounter          824AC808
+#define T_R_SetEffectLimit        8222E020
+#define T_DATA_EffectLimitShare   0x82BF2710u
+#define T_DATA_EffectLimitPixels  0x83CF6CF0u
+
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
 #define T_DATA_ClientStates       0u
@@ -1641,6 +1968,21 @@
 #define T_R_VideoSizes         8216CCD0
 #define T_D3D_Present          820B08D0   // the one caller of VdSwap
 #define T_D3D_ArenaWait        820A99C0
+// The routines every shader the title loads goes through (shader_preload.cpp).
+// An earlier D3D than the later titles': sub_820B1BD8 is their
+// T_D3D_PatchVertexFetches by its four large immediates (22413312, 3145728,
+// -1077542912, -1077936128: the only function of the executable with them),
+// 388 instructions for 393, with the same arguments (the shader in r3, where
+// its microcode is in r4) and the same header at +872 of the shader. A pixel
+// shader's object is made where the title's loader reads one out of a zone:
+// sub_822A8130 has D3D's lines in it (the leaf sub_8216DB58 with the same
+// lines is called from nowhere in this executable), on the record its
+// loader keeps at 82475134 -- the object at +4, its program at +8, and none
+// made where the half word at +14, the program's size, is nought.
+#define T_D3D_PatchVertexFetches 820B1BD8
+#define T_DB_LoadPixelShader   822A8130
+#define T_DB_PixelShaderRecord 0x82475134u
+#define T_SHADERS_KNOWN        1
 
 #define T_DEV_PresentInterval  13580u
 #define T_DEV_ProgressBlock    10896u
@@ -1739,6 +2081,24 @@
 // not invited (82204D4C; a dvar pointer, the integer at +12).
 #define T_DATA_FirstPublicSlotDvar 0x82EE1D74u
 #define T_DVAR_CURRENT            12u
+// What a bot meets in an online game (the dvar onlinegame is 1: an Xbox LIVE
+// party's match, private or not; a System Link game has it 0). The end of
+// Callback_PlayerConnect, in the script maps/mp/gametypes/_globallogic.gsc,
+// leaves a client with pers["isBot"] set alone (the script that adds the
+// title's own test clients sets it, right after addtestclient returns) and
+// kicks any other whose getstat of 205, 215, 225, 235 or 245 is 0: the first
+// perk of each of the five classes a new profile is given (mp/stats_init.cfg),
+// so a profile with none is blank or tampered with (the file calls the check
+// a stand-in for a checksum the code does not have). A test client's
+// stats are 8 KB of zeros: SV_SendClientGameState (822052B0) clears them at
+// client+0xA0C04 and marks them received, for a client with the flag above.
+// The kick is the script's `kick` (the function table's entry at 823A3384),
+// which queues "tempBanClient %i\n" (82067A94) for the client number in its
+// first parameter, and does nothing when it has none. Scr_GetInt reads that
+// parameter, as the script's getstat (82257DD8) does its own.
+#define T_GScr_Kick               82255130
+#define T_Scr_GetInt              8220D970   // (index) -> the integer
+#define T_DATA_ScrParamCount      0x82E399C4u   // the word the script's kick tests first (the script machine's, 82E399A8 + 28)
 // A gentity (0x274 bytes, the array at 8287C660): +0x15C the gclient, +0x1A0
 // health (the script's entity field table, 82046D88). A gclient (0x31B0
 // bytes): the player state first, then what the script's client fields read
@@ -1858,6 +2218,16 @@
 // present interval, 11844 (MW2: 11860), 10900, 10941.
 #define T_DEV_PresentInterval  13580u   // D3DRS_PRESENTINTERVAL (MW2: 13596)
 #define T_DEV_ProgressBlock    10896u   // the arena progress block, where MW2 has it
+// The routines every shader the title loads goes through (shader_preload.cpp),
+// as the multiplayer's block has them: sub_820A22F8 is its sub_820B1BD8
+// instruction for instruction (388 of them, but for what the linker fills
+// in), and sub_822B9BF0 its sub_822A8130 (46), the zone loader's routine
+// that makes a pixel shader's object, on the record its loader keeps at
+// 82587464 (the multiplayer's 82475134: the same load in the same place).
+#define T_D3D_PatchVertexFetches 820A22F8
+#define T_DB_LoadPixelShader   822B9BF0
+#define T_DB_PixelShaderRecord 0x82587464u
+#define T_SHADERS_KNOWN        1
 
 // the kernel's data imports: the image's own import records, found by their
 // (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
@@ -1898,6 +2268,13 @@
 #define MW2_TITLE_NAME  "MW3 multiplayer"
 #define T_ENTRY_POINT   0x824DBAE0u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_822A8DB8 waits on after its Sleep(0) when
+// the processor it is on is 1; sub_822A8ED0 resets it, from the worker's
+// loop (sub_82425890, `if (worker == 2)`), sub_8240BE38 and sub_8240BFE8.
+#define T_DATA_Processor1Free  0x830B0ED8u
+
 // the engine
 // The campaign's sub_8229D688: the first 136 instructions are equal, and the
 // multiplayer's makes one call fewer before it leaves (560 bytes against 564).
@@ -1923,6 +2300,14 @@
 #define T_D3D_ArenaWait        820AB948   // 180 bytes in both
 #define T_D3D_InitPixelShader  820A8578
 #define T_D3D_PatchVertexFetches 820B4898 // 1572 bytes in both
+// A match's pipelines are built from the app's list as these two hand over
+// their programs (T_SHADERS_KNOWN, gpu/vulkan/known_pipelines.h), as Black
+// Ops' are, where the list is in use. Where it is not -- any device but the
+// class the list was made on, MW2_KNOWN_PIPELINES=0 -- every program goes
+// to the workers, as it did before this title had a list
+// (T_SHADERS_ELSE_PREPARED, shader_preload.cpp).
+#define T_SHADERS_KNOWN        1
+#define T_SHADERS_ELSE_PREPARED 1
 #define T_Image_FlushMove      823F7A30   // 592 bytes in both; the hook only wraps it
 #define T_Cbuf_AddText         82282908   // 276 bytes in both
 
@@ -2562,6 +2947,11 @@
 #define MW2_TITLE_NAME  "MW3 campaign"
 #define T_ENTRY_POINT   0x82459E58u          // the XEX header's ENTRY_POINT
 
+// As the multiplayer's: the handle sub_822A35E0 waits on, reset by
+// sub_822A36F8 from the worker's loop (sub_824023F0, `if (worker == 2)`),
+// sub_823E8878 and sub_823E8A28.
+#define T_DATA_Processor1Free  0x83803980u
+
 // the engine
 #define T_Com_Error            8229D688   // logs the error and who raised it; takes (code, format, ...) as MW2's does
 
@@ -2595,6 +2985,13 @@
 // large immediates (22413312, 3145728, -1077542912, -1077936128), 1572 bytes in
 // both, with the same sequence of structure accesses.
 #define T_D3D_PatchVertexFetches 820A4468
+// A level's pipelines are built from the app's list as these two hand over
+// their programs, as the multiplayer's are (T_SHADERS_KNOWN,
+// gpu/vulkan/known_pipelines.h); where the list is not in use every program
+// goes to the workers, as it did before the campaign had a list
+// (T_SHADERS_ELSE_PREPARED, shader_preload.cpp).
+#define T_SHADERS_KNOWN        1
+#define T_SHADERS_ELSE_PREPARED 1
 // MW2's sub_823A52F8 (destination, source, size, r6): the same 20 calls in the
 // same order (the callees map one to one, e.g. 820B9230 -> 82098BC8), the same
 // bit-field extracts on destination and size, and one device offset that moved
@@ -2682,6 +3079,24 @@
 #define T_AimAssist_UpdateInput 820C4CF8
 #define T_DATA_AimAssistState     0x82515F90u
 #define T_AIMASSIST_FOV_SCALE     288u
+// The part of it that turns the view by the right stick, as Advanced
+// Warfare's: sub_820C4088, the same shape (the stick the pitch axis at +12
+// of the input and the yaw axis at +24, the angles in the output at +0 and
+// +4, the rate it works up left in the aim assist state at +300 and +304).
+// Hunter Killer's vehicle is turned by the stick, which a finger's angle
+// does not turn (mw3#31).
+#define T_AimAssist_TurnByStick 820C4088   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    12u
+#define T_AIM_INPUT_YAW_AXIS      24u
+// Hunter Killer's underwater vehicle holds the view to its own nose
+// (vehCam_yawClamp and vehCam_pitchClamp 0.1) and turns by the stick alone:
+// with vehSubmarineControls 2 its controls (sub_82387E78) are the usercmd's
+// pitch and yaw bytes at +0x20 and +0x21, which CL_GamepadMove fills from
+// the right stick before it asks the aim assist for the view. An angle
+// added to the view there is taken back the frame after, so what a scene
+// takes back of a turn is owed to the stick until the scene has turned by
+// it (mouse_look.h, OwedStick; mw3#31).
+#define T_AIM_TURN_OWED           1
 #define T_CL_ControllerOf       82135AA0
 #define T_Gamepad_Settings      8212E3C8
 // A map pack's animation trees and streamed files, as the multiplayer's
@@ -2765,7 +3180,7 @@
 
 #elif defined(MW2_TITLE_MP) && !defined(MW2_VERSION_TU0)
 
-#define MW2_TITLE_NAME  "multiplayer"
+#define MW2_TITLE_NAME  "MW2 multiplayer"
 #define T_ENTRY_POINT   0x823A90C8u          // the XEX header's ENTRY_POINT
 
 // D3D9 (statically linked; the same library build in both executables)
@@ -3099,14 +3514,9 @@
 #define T_CLIENT_ORIGIN           437312u       // x, y, z
 #define T_CLIENT_ANGLES           453512u       // pitch, yaw, roll
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83DA0000u
-#define T_DATA_SpaSize            644933u
-
 #elif !defined(MW2_VERSION_TU0)
 
-#define MW2_TITLE_NAME  "campaign"
+#define MW2_TITLE_NAME  "MW2 campaign"
 #define T_ENTRY_POINT   0x82370940u          // the XEX header's ENTRY_POINT
 
 // D3D9
@@ -3195,14 +3605,9 @@
 #define T_CLIENT_ORIGIN           133188u       // x, y, z
 #define T_CLIENT_ANGLES           149388u       // pitch, yaw, roll
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83E60000u
-#define T_DATA_SpaSize            644933u
-
 #elif defined(MW2_TITLE_MP)
 
-#define MW2_TITLE_NAME  "multiplayer, disc version"
+#define MW2_TITLE_NAME  "MW2 multiplayer, disc version"
 #define T_ENTRY_POINT   0x823A7FE0u
 #define T_D3D_Present          820DFD10
 #define T_D3D_ArenaWait        820E1E70
@@ -3218,6 +3623,13 @@
 #define T_Com_PrintError       8227EDC8
 #define T_Com_PrintWarning     8227EEF0
 #define T_Cbuf_AddText         82275470
+// The client's server id, the number every menu response carries to the
+// server (`cmd mr <id> <menu> <response>`, formatted by sub_822E9A90 and
+// sub_822E8318 from the word at 82504780 + 0x415E0; 16 in every run on Windows).
+// away.cpp sends End Game's response with it: a host that is made to leave a
+// System Link match ends it as its pause menu's End Game does (away_policy.h).
+// Not located in title update 6's executable (its package is not here).
+#define T_DATA_ClServerId      0x82545D60u
 #define T_Memcard_InitializeSystem 8233CAF0
 #define T_Image_FlushMove      823DD658
 #define T_CG_ViewFov           8215B9D0
@@ -3249,10 +3661,6 @@
 #define T_CLIENT_ORIGIN           437312u
 #define T_CLIENT_ANGLES           453512u
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83D40000u
-#define T_DATA_SpaSize            625298u
 // The first local client's key catchers (Key_SetCatcher, sub_82181B20): bit
 // 0x10 while a menu has the controller (kernel/input.cpp).
 #define T_DATA_KeyCatchers        0x825A1D48u
@@ -3390,7 +3798,7 @@
 
 #else
 
-#define MW2_TITLE_NAME  "campaign, disc version"
+#define MW2_TITLE_NAME  "MW2 campaign, disc version"
 #define T_ENTRY_POINT   0x82370938u
 #define T_D3D_Present          820C3390
 #define T_D3D_ArenaWait        820B9800
@@ -3433,10 +3841,6 @@
 #define T_CLIENT_ORIGIN           133188u
 #define T_CLIENT_ANGLES           149388u
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83E60000u
-#define T_DATA_SpaSize            625298u
 // The key catchers (Key_SetCatcher, sub_8212FA88): bit 0x10 while a menu has
 // the controller (kernel/input.cpp).
 #define T_DATA_KeyCatchers        0x82648ABCu
@@ -3532,6 +3936,12 @@
 #endif
 #endif
 
+// The title's hold on the console's hardware thread 1, where it has one
+// (processor_share.h).
+#ifndef T_DATA_Processor1Free
+#define T_DATA_Processor1Free  0u
+#endif
+
 // The console's processors, as XSetThreadProcessor numbers them, whose
 // threads are held to the performance cores; a thread the title puts on
 // another may also run on the efficiency cores. Every processor, unless the
@@ -3581,12 +3991,137 @@
 #define T_YIELD_SLEEP_US       0
 #endif
 
+// The same two, and two more, for the titles whose busy waits were measured
+// on one class of device only: a Mali of one or two shader cores, which is
+// the K56 (Unisoc T620: two Cortex-A75 and six Cortex-A55, a Mali-G57 of one
+// core) the K56 contest of December 2026 ran on (waits::SmallDevice,
+// busy_waits.h). A sleep in place of a spin is not the same wait: the
+// thread comes back up to the sleep's length, and the kernel's timer slack,
+// after what it waited for came, where the spin saw it at once -- a gain
+// where the threads outnumber the fast cores and a loss where they do not
+// (Black Ops III above, on Windows). So these are on there and nowhere
+// else until another device has been measured; MW2_POLL_YIELD,
+// MW2_YIELD_SLEEP_US, MW2_SLEEP0_YIELD and MW2_JQ_WAIT_US say otherwise on
+// any device (docs/switches.md).
+//
+// Black Ops: its render back end waits for an occlusion query's count by
+// D3DQuery's GetData and Sleep(0) in a loop (the campaign's sub_82591630,
+// the multiplayer's sub_825F33B0), its main thread and server by polling
+// an event, as Black Ops III's do, and a job worker that pops nothing
+// yields (SwitchToThread, sub_824CFF58, at the end of T_JQ_PopBatch and of
+// the worker's own wait). On a K56 the three took 77 to 88% of a core each,
+// the processor was 95% busy, and Operation 40 came at 16.4 to 17.0 frames
+// a second; with the polls and the yields sleeping they took 13 to 35%, the
+// processor was 77% busy and the chip's frame went from 58 ms to 54.5: 18.3
+// frames a second (the contest's entry c3, its own runs).
+#if defined(BO1_TITLE) && defined(__ANDROID__)
+#define T_SMALL_POLL_YIELD     2
+#else
+#define T_SMALL_POLL_YIELD     T_POLL_YIELD
+#endif
+
+// Call of Duty 4 as well: at every frame its back end reads the count of
+// the occlusion query it issued two frames before and, until that count is
+// there, goes round D3DQuery's GetData and Sleep(0) (the multiplayer's
+// sub_8213F9C0: the loop at 8213FAAC over sub_820ACA78 and sub_82101E70;
+// the campaign's sub_82108830, the same 131 instructions) -- the wait that
+// keeps it no more than two frames ahead of the graphics chip, and on a
+// K56, whose chip is what the frames wait for, 83% of a core for that one
+// thread in a match and 78% in the campaign's The Bog ("guest thread 3"),
+// on a phone that slows its fast cores and then its graphics chip as it
+// warms.
+#if (defined(BO1_TITLE) || defined(COD4_TITLE)) && defined(__ANDROID__)
+#define T_SMALL_YIELD_SLEEP_US 100
+#else
+#define T_SMALL_YIELD_SLEEP_US T_YIELD_SLEEP_US
+#endif
+
+// Whether a Sleep(0) is a yield of that kind (KeDelayExecutionThread for
+// no time, kernel/misc.cpp): in the titles whose every `Sleep(0)` was read.
+// Each is a loop that waits for another thread or the graphics chip, none
+// is in a sound, input or network routine. Call of Duty 4 has four, the
+// same in both executables (the multiplayer's addresses): the occlusion
+// query's above; two in sub_8215B6A0, for a count to reach four and for an
+// event; one in sub_821B2F70, while an overlapped call of the system's is
+// still pending (997). Black Ops has three: the query's (sub_82591630),
+// the pending call's (sub_823C0B00) and the retry of a compare-and-swap in
+// its job system (sub_82543920). Where the sleep is 0 a Sleep(0) is the
+// plain yield it always was, whatever this says. Black Ops III is not
+// among them: its yields sleep on every phone, and what its Sleep(0) loops
+// are has not been read.
+#if defined(BO1_TITLE) || defined(COD4_TITLE)
+#define T_SLEEP0_YIELDS        1
+#else
+#define T_SLEEP0_YIELDS        0
+#endif
+
+// How long a job worker sleeps once a lap round the batches it can do
+// nothing for (jq_wait.cpp), in microseconds; 0 never, as on the console,
+// where each worker has a hardware thread to itself. On the measured class
+// of device only (MW2_JQ_WAIT_US says otherwise).
+#define T_JQ_WAIT_US           0
+#if defined(T_JQ_PopBatch) && defined(__ANDROID__)
+#define T_SMALL_JQ_WAIT_US     200
+#else
+#define T_SMALL_JQ_WAIT_US     T_JQ_WAIT_US
+#endif
+
+// Whether a thread that kicks the XMA decoder is given Android's audio
+// priority (apu/xma.cpp), as the mixer's own thread is: 1 or 0. In most
+// titles the decoder is kicked from XAudio2's own threads, which the mixer's
+// callback waits for and which do little else, and that is what the raise is
+// for. A title whose job system kicks it from the threads that make its frame
+// has every one of them raised above the ring consumer and the command
+// recorder, which run at the game thread's priority and which the frame
+// waits for: they were left ready to run and not run for a tenth of a
+// second at a time (docs/audio.md has what was measured). MW2_XMA_RAISE says
+// otherwise.
+#ifndef T_XMA_KICK_RAISES
+#define T_XMA_KICK_RAISES      1
+#endif
+
+// Whether an event's set lets go the threads that wait for it at the set
+// itself, as the console's kernel does, or leaves them to look at the event
+// when they next run, which loses the set on them where a reset follows
+// before they have (kernel/objects.cpp, Event::Set): 1 or 0, which a title
+// says in its own block. Off for the titles that shipped before it: each
+// was brought up and tuned without it, and with it on the threads that
+// slept through such a set run (a title's worker threads, where its engine
+// wakes them with a set and a reset), which wants each title measured.
+// MW2_SET_LETS_GO=1 tries it on any of them, and the end of the run says
+// how many waits it ended and for which events.
+#ifndef T_SET_LETS_GO
+#define T_SET_LETS_GO          0
+#endif
+
+// Whether a draw's vertex index offset (VGT_INDX_OFFSET, gpu::IndexOffset) is
+// added to its vertices, as the chip adds it (vk::vertex_window): 1 or 0,
+// which a title says in its own block. On for a title brought up drawing by
+// it, whose meshes count their indices from their own first vertex in a
+// shared buffer. Off for the titles that shipped before it: the published
+// build (android 8b9942e3) never read the register, and each of them was
+// brought up, released and judged drawing its few offset draws (D3D's own
+// point that rasterises nothing, the image pool's block copies, Black Ops
+// III's and Modern Warfare 2's draws without indices at offsets up to 65,534
+// and 131,068) from the buffer's first vertices. With it on (next-update
+// 5ea60979) an Adreno 650 under Turnip took a GPU hang in Black Ops III's
+// Shadows of Evil and a GPU page fault in its multiplayer, the published
+// build neither in as many runs (GateNextFlip, 9 December 2026): off until
+// each shipped title is measured with it. Off, a draw's path is the
+// published build's. MW2_INDEX_OFFSET=1 or 0 says otherwise for any title.
+#ifndef T_INDEX_OFFSET
+#define T_INDEX_OFFSET         0
+#endif
+
 // How long a job worker with nothing to take keeps going round its queues
 // before it waits for an entry to be added, in microseconds; 0 never waits,
 // as on the console, where each worker has a hardware thread to itself
 // (waw_job_wait.cpp; MW2_JOB_IDLE_WAIT_US says otherwise). On a phone only,
-// where the title's threads outnumber the fast cores.
-#if defined(T_Job_WorkerLap) && defined(__ANDROID__)
+// where the title's threads outnumber the fast cores, and in the campaign's
+// executable, where it was measured: the multiplayer's workers go round as
+// they did (each took 74% of a core in a match in front on an AYN Thor) and
+// are stopped only while the game is held (the lap's first line).
+#if defined(T_Job_WorkerLap) && defined(__ANDROID__) && !defined(WAW_TITLE_MP)
 #define T_JOB_IDLE_WAIT_US     100
 #else
 #define T_JOB_IDLE_WAIT_US     0

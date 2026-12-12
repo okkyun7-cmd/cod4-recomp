@@ -259,6 +259,9 @@ android {
         // The multiplayer's library as a title update makes it, for an app
         // whose game has one (Advanced Warfare's, below); none otherwise.
         buildConfigField("String", "LIBRARY_MP_UPDATE", "\"\"")
+        // The campaign's, for an app whose game's update makes that executable
+        // another too; none otherwise.
+        buildConfigField("String", "LIBRARY_SP_UPDATE", "\"\"")
     }
 
     // The disc carries two executables and each is recompiled into a tree of
@@ -701,6 +704,11 @@ android {
         viewBinding = false
     }
 
+    // AchievementToastTest builds the popup from the app's own strings.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -1045,4 +1053,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // DriverCatalog reads JSON, and Android's own org.json is a stub on the build machine.
     testImplementation("org.json:json:20180813")
+    // AchievementToastTest draws the popup with Android's own text layout and
+    // bitmaps, which the build machine has only through Robolectric's native
+    // graphics mode.
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

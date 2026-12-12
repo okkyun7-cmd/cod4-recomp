@@ -37,6 +37,10 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private lateinit var prefs: Prefs
+
+    /** Whether the phone's graphics chip is a Mali, where the Resolution scale sizes the 3D scene (ResolutionScale). */
+    private val onMali: Boolean by lazy { ResolutionScale.isMali(DeviceInfo.gpu(this)) }
+
     private val tabButtons = mutableListOf<Button>()
     private val tabPages = mutableListOf<android.view.View>()
 
@@ -116,7 +120,7 @@ class SettingsActivity : AppCompatActivity() {
         prefs = Prefs(this)
         colorValues(
             R.id.resolution_label, R.id.render_scale_label, R.id.detail_label, R.id.fps_limit_label,
-            R.id.sun_shadows_label, R.id.small_gpu_label, R.id.scene_label, R.id.driver_label, R.id.fov_label, R.id.texture_label,
+            R.id.sun_shadows_label, R.id.small_gpu_label, R.id.picture_shape_label, R.id.scene_label, R.id.driver_label, R.id.fov_label, R.id.texture_label,
             R.id.touch_look_label, R.id.touch_look_vertical_label, R.id.touch_look_aiming_label, R.id.gyro_label,
             R.id.gyro_sensitivity_label, R.id.bot_count_label, R.id.bot_skill_label,
             R.id.match_gravity_label, R.id.match_speed_label, R.id.match_jump_label,
@@ -154,6 +158,13 @@ class SettingsActivity : AppCompatActivity() {
         showGraphics()
 
         switch(R.id.msaa, prefs.multisampling) { prefs.multisampling = it }
+        // uClamp: the scheduler's utilization clamp on the game thread.
+        // Shown only on an Adreno 6xx gen1, the class it is meant for and
+        // whose kernel the player's custom build has it in; elsewhere the
+        // switch is hidden, since the runtime's syscall would fail there.
+        switch(R.id.uclamp, prefs.uclampEnabled) { prefs.uclampEnabled = it }
+        findViewById<android.view.View>(R.id.uclamp_group).visibility =
+            if (FrameRates.adreno6xxGen1Chip) android.view.View.VISIBLE else android.view.View.GONE
         // Detail at distance is Modern Warfare 2's, the only title with the hook.
         if (Title.hasDetailBias) {
             findViewById<android.view.View>(R.id.detail_group).visibility = android.view.View.VISIBLE
@@ -243,6 +254,8 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         switch(R.id.stats, prefs.showStats) { prefs.showStats = it }
+        switch(R.id.achievement_popups, prefs.achievementPopups) { prefs.achievementPopups = it }
+        switch(R.id.achievement_sound, prefs.achievementSound) { prefs.achievementSound = it }
         switch(R.id.fill_screen, prefs.fillScreen) { prefs.fillScreen = it }
 
         val textureLabel: TextView = findViewById(R.id.texture_label)
@@ -289,6 +302,16 @@ class SettingsActivity : AppCompatActivity() {
 
         // ---- controls ----
         switch(R.id.touch, prefs.touchControls) { prefs.touchControls = it }
+        // Off hides the game's Menu button; the first time, the player is told how to open the menu without it.
+        switch(R.id.menu_button, prefs.menuButton.shown) { shown ->
+            if (shown) prefs.menuButton.show()
+            else if (prefs.menuButton.hide()) {
+                AlertDialog.Builder(this)
+                    .setMessage(R.string.menu_hidden_notice)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+        }
         switch(R.id.gamepad, prefs.gamepadEnabled) { prefs.gamepadEnabled = it }
         switch(R.id.lan_accept, prefs.lanAccept) { prefs.lanAccept = it }
         val lanIface: EditText = findViewById(R.id.lan_iface)
@@ -418,8 +441,15 @@ class SettingsActivity : AppCompatActivity() {
                 { getString(R.string.gyro_sensitivity, (it + 1) / 4f) },
                 { prefs.gyroSensitivity = (it + 1) / 4f },
             )
+            // The gyroscope's own left and right, on top of Invert looking
+            // left and right above, which a finger takes too.
+            switch(R.id.invert_gyro_horizontal, prefs.invertGyroHorizontal) { prefs.invertGyroHorizontal = it }
         } else {
-            for (id in intArrayOf(R.id.gyro, R.id.gyro_label, R.id.gyro_sensitivity, R.id.gyro_sensitivity_label)) {
+            val without = intArrayOf(
+                R.id.gyro, R.id.gyro_label, R.id.gyro_sensitivity, R.id.gyro_sensitivity_label,
+                R.id.invert_gyro_horizontal, R.id.invert_gyro_hint,
+            )
+            for (id in without) {
                 findViewById<View>(id).visibility = View.GONE
             }
             findViewById<TextView>(R.id.gyro_hint).setText(R.string.gyro_missing)
@@ -626,12 +656,15 @@ class SettingsActivity : AppCompatActivity() {
         resolution.max = 65                       // 35% to 100%
         resolution.setOnSeekBarChangeListener(object : Simple() {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                resolutionLabel.text = getString(R.string.resolution, value + 35)
+                resolutionLabel.text = getString(ResolutionScale.label(onMali), value + 35)
                 if (!fromUser) return
                 prefs.resolutionScale = (value + 35) / 100f
                 showPreset()
             }
         })
+        // On a Mali the slider sizes the 3D scene, and says so (ResolutionScale).
+        findViewById<TextView>(R.id.resolution_hint).setText(ResolutionScale.hint(onMali))
+        findViewById<TextView>(R.id.advanced_intro).setText(ResolutionScale.advancedIntro(onMali))
 
         // The first stop is Auto: the screen's rate, and under it the
         // fastest the device keeps (Prefs.fpsFollowsDevice).
@@ -736,12 +769,32 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.driver_other).setOnClickListener {
             startActivity(Intent(this, DriverActivity::class.java))
         }
+        // 16:9, 4:3: read when the game starts. The row is the titles' that offer the 4:3 mode (Title.hasPictureShape).
+        val pictureShapeLabel: TextView = findViewById(R.id.picture_shape_label)
+        val pictureShape: SeekBar = findViewById(R.id.picture_shape)
+        pictureShape.max = PictureShape.FOUR_THREE
+        pictureShape.setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                pictureShapeLabel.text = pictureShapeText(value)
+                if (fromUser) prefs.pictureShape = value
+            }
+        })
+        if (!Title.hasPictureShape) {
+            listOf(R.id.picture_shape_label, R.id.picture_shape, R.id.picture_shape_hint).forEach {
+                findViewById<android.view.View>(it).visibility = android.view.View.GONE
+            }
+        }
         findViewById<Button>(R.id.reset_graphics).setOnClickListener {
             prefs.resetGraphics()
             showGraphics()
             android.widget.Toast.makeText(this, R.string.reset_graphics_done, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+
+    private fun pictureShapeText(choice: Int): String = getString(
+        R.string.picture_shape,
+        getString(if (choice == PictureShape.FOUR_THREE) R.string.picture_shape_4_3 else R.string.picture_shape_16_9),
+    )
 
     private fun depthOfFieldText(on: Boolean): String =
         getString(R.string.depth_of_field, getString(if (on) R.string.state_on else R.string.state_off))
@@ -775,7 +828,8 @@ class SettingsActivity : AppCompatActivity() {
         showPreset()
         val resolution: SeekBar = findViewById(R.id.resolution)
         resolution.progress = ((prefs.resolutionScale * 100f) - 35f).roundToInt().coerceIn(0, 65)
-        findViewById<TextView>(R.id.resolution_label).text = getString(R.string.resolution, resolution.progress + 35)
+        findViewById<TextView>(R.id.resolution_label).text =
+            getString(ResolutionScale.label(onMali), resolution.progress + 35)
 
         showFpsLimit()
 
@@ -791,6 +845,10 @@ class SettingsActivity : AppCompatActivity() {
         val depthOfField: SeekBar = findViewById(R.id.depth_of_field)
         depthOfField.progress = if (prefs.depthOfField) 1 else 0
         findViewById<TextView>(R.id.depth_of_field_label).text = depthOfFieldText(prefs.depthOfField)
+
+        val pictureShape: SeekBar = findViewById(R.id.picture_shape)
+        pictureShape.progress = prefs.pictureShape
+        findViewById<TextView>(R.id.picture_shape_label).text = pictureShapeText(prefs.pictureShape)
 
         val renderScale: SeekBar = findViewById(R.id.render_scale)
         renderScale.progress = (prefs.renderScale - 1).coerceIn(0, 2)

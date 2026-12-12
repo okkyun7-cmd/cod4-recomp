@@ -41,9 +41,18 @@ namespace gpu
         PA_SC_SCREEN_SCISSOR_BR = 0x200F,
         PA_SC_WINDOW_SCISSOR_TL = 0x2081,
         PA_SC_WINDOW_SCISSOR_BR = 0x2082,
+        // What a vertex's index goes through on its way to the vertex program:
+        // the offset is added to it (24 bits, signed), and the sum is held
+        // between the two bounds.
+        VGT_MAX_VTX_INDX        = 0x2100,
+        VGT_MIN_VTX_INDX        = 0x2101,
+        VGT_INDX_OFFSET         = 0x2102,
         RB_COLOR_MASK           = 0x2104,
         PA_CL_VPORT_XSCALE      = 0x210F,   // then YSCALE, ZSCALE and the offsets
         SQ_PROGRAM_CNTL         = 0x2180,
+        // Bits 8..15: the temporary a pixel program's generated parameter is
+        // put in, where SQ_PROGRAM_CNTL's bit 18 asks for one.
+        SQ_CONTEXT_MISC         = 0x2181,
         // The display's colour lookup table, applied by the scanout hardware.
         DC_LUT_RW_MODE          = 0x1921,   // bit 0 clear selects the 256-entry table
         DC_LUT_RW_INDEX         = 0x1922,   // which entry the next write lands in
@@ -61,6 +70,7 @@ namespace gpu
         RB_STENCILREFMASK       = 0x210D,
         RB_ALPHA_REF            = 0x210E,   // the value the alpha test compares with
         RB_COLORCONTROL         = 0x2202,
+        PA_CL_CLIP_CNTL         = 0x2204,   // bit 16: the title has clipping off
         PA_SU_SC_MODE_CNTL      = 0x2205,
         PA_CL_VTE_CNTL          = 0x2206,
         RB_MODECONTROL          = 0x2208,
@@ -409,4 +419,11 @@ namespace gpu
             writes = 0;
         }
     };
+
+    // What is added to a vertex's index before the vertex program has it
+    // (VGT_INDX_OFFSET): D3D's BaseVertexIndex, 24 bits and signed.
+    inline int32_t IndexOffset(const RegisterFile& r)
+    {
+        return int32_t(r.values[VGT_INDX_OFFSET] << 8) >> 8;
+    }
 }

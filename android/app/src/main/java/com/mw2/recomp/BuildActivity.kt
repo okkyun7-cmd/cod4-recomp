@@ -49,6 +49,7 @@ class BuildActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var progressText: TextView
     private lateinit var warning: TextView
+    private lateinit var discHash: TextView
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -109,6 +110,7 @@ class BuildActivity : AppCompatActivity() {
         title = getString(R.string.build_title)
         state = GameBuildService.State(this)
         status = findViewById(R.id.status)
+        discHash = findViewById(R.id.disc_hash)
         pick = findViewById(R.id.pick)
         browse = findViewById(R.id.browse)
         begin = findViewById(R.id.begin)
@@ -135,6 +137,8 @@ class BuildActivity : AppCompatActivity() {
         super.onResume()
         GameBuildService.resumeIfInterrupted(this)
         reload()
+        // The images the game is set up from are compared with the supported disc, unless that was done (DiscHash).
+        DiscHash.start(this)
         // Wherever this device has them (GameBuild.findExecutables): no disc
         // image is asked for then. Hashing and searching are off the main thread.
         if (!taking) {
@@ -183,19 +187,27 @@ class BuildActivity : AppCompatActivity() {
     private fun takeExecutables(image: String?, take: () -> Unit) {
         taking = true
         thread(name = "build-executables") {
+            var refusal: DiscRefusal? = null
             val problem = try {
                 take()
                 null
             } catch (error: Exception) {
+                refusal = error as? DiscRefusal
                 // A refused image or executable is said by its kind; anything else by what it says.
-                (error as? DiscRefusal)?.text(this, image.orEmpty()) ?: error.message ?: error.toString()
+                refusal?.text(this, image.orEmpty()) ?: error.message ?: error.toString()
             }
             handler.post {
                 taking = false
                 executables = problem == null
                 if (problem == null && image != null) Prefs(this).chosenImage = image
                 if (problem != null && !isFinishing) {
-                    AlertDialog.Builder(this).setMessage(problem).setPositiveButton(R.string.close, null).show()
+                    // An image refused for its executable is compared with the supported disc, which says whether the disc is the cause (WrongDisc).
+                    val checked = image != null && refusal?.let { WrongDisc.concerns(it) } == true
+                    if (checked) DiscHash.start(this, rejected = image)
+                    AlertDialog.Builder(this)
+                        .setMessage(if (checked) WrongDisc.explain(this, listOf(image.orEmpty()), problem) else problem)
+                        .setPositiveButton(R.string.close, null)
+                        .show()
                 }
             }
         }
@@ -244,6 +256,10 @@ class BuildActivity : AppCompatActivity() {
         )
         if (wanted.isEmpty()) lines.add(getString(R.string.build_done))
         status.text = lines.joinToString("\n")
+        // The disc image against the supported disc's SHA-256, as the setup says it (DiscHash).
+        val hash = DiscHash.line(this, WrongDisc.setUpImages(Prefs(this)))
+        discHash.visibility = if (hash == null) View.GONE else View.VISIBLE
+        if (discHash.text.toString() != hash.orEmpty()) discHash.text = hash
 
         val busy = now.running || state.wanted
         pick.visibility = if (executables || busy) View.GONE else View.VISIBLE
@@ -294,11 +310,28 @@ class BuildActivity : AppCompatActivity() {
         // A failure is said when it happens, or when the player comes back
         // to this screen after one that happened while they were elsewhere.
         val error = state.error
-        if (!now.running && error.isNotEmpty()) {
+        val tools = ToolsHelp.stateNow(this)
+        if (!ToolsHelp.stuck(tools)) {
+            // Got through (installed by hand, or asked again and answered): the dialog is no longer true.
+            toolsDialog?.takeIf { it.isShowing }?.dismiss()
+            toolsShown = null
+            tryAgainPresses = 0
+        }
+        if (ToolsHelp.stuck(tools)) {
+            // Said by the dialog of the build tools, not as a failure of the build (the screen offers a way on).
+            if (!now.running) state.error = ""
+            if (toolsShown != tools && toolsDialog?.isShowing != true) {
+                toolsShown = tools
+                showToolsDialog(tools)
+            }
+        } else if (!now.running && error.isNotEmpty()) {
             state.error = ""
             AlertDialog.Builder(this)
                 .setTitle(R.string.build_failed)
-                .setMessage(error + "\n\n" + getString(R.string.build_failed_where, GameBuild.report(this).path))
+                .setMessage(
+                    WrongDisc.explain(this, WrongDisc.setUpImages(Prefs(this)), error) + "\n\n" +
+                        getString(R.string.build_failed_where, GameBuild.report(this).path),
+                )
                 .setPositiveButton(R.string.close, null)
                 .show()
         } else if (ended && !state.wanted && wanted.isEmpty()) {
@@ -309,5 +342,34 @@ class BuildActivity : AppCompatActivity() {
                 .setCancelable(false)
                 .show()
         }
+    }
+
+    // ---- the build tools' install question that Android did not show or nobody answered (ToolsHelp) ----
+
+    private var toolsShown: ToolsHelp.State? = null
+    private var toolsDialog: AlertDialog? = null
+    private var tryAgainPresses = 0
+
+    private fun pressTools(button: ToolsHelp.Button, tools: ToolsHelp.State) {
+        val effect = ToolsHelp.press(tools, button, tryAgainPresses) ?: return
+        if (button == ToolsHelp.Button.TRY_AGAIN) tryAgainPresses++
+        ToolsHelp.apply(this, effect)
+    }
+
+    /** What happened, the two lines for installing by hand, and the three ways on: said once for each time the build gets stuck there. */
+    private fun showToolsDialog(tools: ToolsHelp.State) {
+        val what = if (tools == ToolsHelp.State.STUCK_FAILED) getString(R.string.tools_stuck_failed, ToolchainInstall.refused(this).orEmpty())
+        else getString(R.string.tools_stuck_unanswered)
+        // The two that leave the dialog up: the player comes back to it from Settings or the browser.
+        toolsDialog = ScrollDialog.show(
+            this,
+            R.string.tools_stuck_title,
+            what + "\n\n" + getString(R.string.tools_by_hand_steps),
+            listOf(
+                ScrollDialog.Action(R.string.tools_try_again, bold = true) { pressTools(ToolsHelp.Button.TRY_AGAIN, tools) },
+                ScrollDialog.Action(R.string.tools_open_install_settings, dismisses = false) { pressTools(ToolsHelp.Button.OPEN_SETTINGS, tools) },
+                ScrollDialog.Action(R.string.tools_install_by_hand, dismisses = false) { pressTools(ToolsHelp.Button.BY_HAND, tools) },
+            ),
+        )
     }
 }

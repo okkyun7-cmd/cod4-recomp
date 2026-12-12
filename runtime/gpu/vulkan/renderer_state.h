@@ -23,6 +23,7 @@
 #include "util.h"
 #include "../registers.h"
 #include "../texture.h"
+#include "../../scene_share.h"
 #include "../../adaptive.h"
 #include "../../env.h"
 #include "../../stutters.h"
@@ -56,6 +57,17 @@ namespace vk::renderer::detail
     // run of merged draws ends where a chunk does, so a chunk is many runs.
     constexpr uint32_t kIndexChunk = 1u << 20;
     constexpr uint32_t kTableChunk = 64u << 10;
+    // MW2_DEBUG_INDEX_CHUNK=<KB>, in a build with diagnostics: the index
+    // stream's chunk, 16 to 1,024 KB, in place of kIndexChunk. A smaller one
+    // cuts the runs of merged draws in two that many times more often: for
+    // telling what a driver makes of a draw sent nothing since the draw
+    // before it (bind_state.h, "Every hardware draw").
+    uint32_t IndexChunk();
+    // MW2_DEBUG_CUT_RUNS=<n>, in a build with diagnostics: every nth draw
+    // that would go into the hardware draw before it begins one of its own
+    // instead, sent nothing, as the draw after a chunk's end does -- with no
+    // chunk ended. 0 for none.
+    uint32_t CutRuns();
     // The most entries one draw table has: an index names its entry above
     // its low kTableIndexBits (bindings.h), and stays below 2^31 with this
     // many.
@@ -197,6 +209,13 @@ namespace vk::renderer::detail
         // microcode built to undo the curve in them
         // (bindings::ReadBackProgram). The consumer's thread only.
         uint32_t readBack = 0;
+        // A pixel program built with the generated parameter ahead of any
+        // draw with it (ShaderAhead, for a pipeline of the level's list):
+        // the temporary, until the first draw that asks for it has the
+        // program without it superseded as a draw's own build of it does
+        // (ShaderFor, Supersede); shader::kNoParamGen otherwise. Under
+        // the shaders' lock.
+        uint32_t paramGenAhead = shader::kNoParamGen;
     };
 
     // What a pipeline's output stage is built from: the blend, the write mask,
@@ -334,12 +353,29 @@ namespace vk::renderer::detail
         // a tile-based GPU loads and stores every tile of the area, drawn
         // into or not. A Mali's default; MW2_TIGHT_PASSES=1 or 0 says.
         bool tightPasses = false;
+        bool smallMaliFrame = false;  // the 960x540 CoD4 campaign configuration
+        // CoD4's 960-wide frame passes need no depth/stencil attachment for
+        // draws that neither use nor update it. Zero keeps the old path.
+        uint32_t maliFramePitch = 0;
         // A pixel program drawn with the alpha test off is the one built
         // without it (bindings::UntestedProgram): no discard, so the depth
         // is tested and written before the program runs and hidden pixels
         // are not shaded. Off unless MW2_UNTESTED_PROGRAMS=1, a Mali
         // included (renderer.cpp).
         bool untestedPrograms = false;
+        // The pipelines the title's levels are known to be drawn with
+        // (known_pipelines.h) are compiled as its loader hands over their
+        // programs. On by default on the classes of device the lists were
+        // measured on (renderer.cpp); MW2_KNOWN_PIPELINES=0|1 says.
+        bool knownPipelines = false;
+        // And of them the ones the lists' runs drew only with the sun's
+        // shadows on, where the shadows may come on in this run
+        // (vk::known::ShadowEntries).
+        bool knownShadows = false;
+        // A pixel program drawn where the title asks for the generated
+        // parameter and reads its temporary is the one built with it
+        // (bindings::ParamGenProgram). On unless MW2_NO_PARAM_GEN=1.
+        bool paramGen = true;
         // A draw that writes no colour stays in the open instance where its
         // depth surface is that instance's (renderer_draw.cpp), by the key
         // of the colour surface open. A Mali's default;
@@ -347,9 +383,18 @@ namespace vk::renderer::detail
         bool depthOnlyStays = false;
         // The frame reaches the image the window is shown through the
         // display's colour table in one rendering instance
-        // (vk::display::Draw), not a copy and a compute pass over it: a
-        // Mali's default, MW2_FRAME_DRAWN=0|1 for any chip.
+        // (vk::display::Draw), not a copy and a compute pass over it: the
+        // default on a Mali and an Adreno, MW2_FRAME_DRAWN=0|1 for any chip.
         bool frameDrawn = false;
+        // A draw's vertex index offset is added to its vertices (DrawIndexOffset):
+        // the title's T_INDEX_OFFSET (title.h), MW2_INDEX_OFFSET=0|1 for any
+        // title (renderer.cpp).
+        bool indexOffset = false;
+        // A draw that binds another pipeline sets the depth and stencil
+        // tests, the stencil reference and masks, culling and the depth bias
+        // again (bind_state.h): a Mali-G57's driver did not keep them across
+        // a bind. A Mali's alone; MW2_STATE_AFTER_BIND=0 turns it off there.
+        bool stateAfterBind = false;
         // The stages a barrier names for what shaders sample (ReadStages):
         // the vertex and the fragment stages, or on a Mali
         // (MW2_FRAGMENT_READS=0|1 for any chip) the fragment stage alone
@@ -431,6 +476,9 @@ namespace vk::renderer::detail
             std::vector<std::pair<uint32_t, uint32_t>> keptFreed;
             uint32_t keptBytes = 0;
             Let keptLet = Let::None;
+            // Which range the last window from each megabyte was found in
+            // or after (KeptWindow), tried before the ranges are searched.
+            uint32_t keptHints[16]{};
         };
         Slot slots[kFrameSlots];
         uint32_t slot = kFrameSlots - 1;   // BeginFrame moves on before it records
@@ -580,7 +628,10 @@ namespace vk::renderer::detail
         // is not the last one's: good while no pipeline has been replaced
         // by its optimised form since (pipelinesOptimised).
         struct RecentPipeline { PipelineKey key{}; VkPipeline pipeline = VK_NULL_HANDLE; uint64_t swaps = 0; };
-        static constexpr uint32_t kRecentPipelines = 128;
+        // 1,024 places: with 128 and the five hundred pipelines of Modern
+        // Warfare 3's Survival, one change of pipeline in three took the
+        // lock and looked the map up.
+        static constexpr uint32_t kRecentPipelines = 1024;
         RecentPipeline recentPipelines[kRecentPipelines];
         // MW2_ASYNC_PIPELINES: the pipelines draws are being skipped for
         // while the workers build them (PipelineWhenReady). The consumer's
@@ -671,8 +722,10 @@ namespace vk::renderer::detail
         // their hash: draws come in runs with the same pair, a pass goes
         // round a few dozen pairs, and an entry stays where it is until the
         // map is cleared. With the last one alone remembered, every change
-        // of shader took the lock and walked the map.
-        static constexpr uint32_t kRecentShaders = 64;
+        // of shader took the lock and walked the map; with 64 places and
+        // the 670 shaders of Modern Warfare 3's Survival, so did most
+        // draws' (3% of the consumer on an AYN Thor).
+        static constexpr uint32_t kRecentShaders = 1024;
         struct { uint64_t hash; const Shader* shader; } lastShader[2][kRecentShaders]{};
         // The state-only libraries: the input assembly for each topology, and
         // the output stage for each OutputKey.
@@ -741,20 +794,15 @@ namespace vk::renderer::detail
         // of its surfaces while the graphics chip is late with a frame.
         struct Scene
         {
-            // The shares of the scene's width and height it is drawn at.
-            // The last two are for a chip nobody here has measured, which
-            // starts at the console's scene whatever it is: at 58% that
-            // scene is the 582x336 an Adreno 650's own smaller one comes
-            // down to.
-            // The two after those are for a chip still far behind at 58%,
-            // and only where the scene may go that far (`levels`): 50% is
-            // the 512x300 the smallest scene a title is given is.
-            static constexpr float kShares[] = { 1.0f, 0.92f, 0.84f, 0.76f, 0.70f, 0.64f, 0.58f, 0.50f, 0.42f };
-            static constexpr uint32_t kLevels = uint32_t(std::size(kShares));
-            static constexpr uint32_t kUsualLevels = 7;
-            // How many of the shares this run steps through: the usual ones,
-            // and on a Mali the two below (MW2_SCENE_FLOOR=<percent> says).
-            uint32_t levels = kUsualLevels;
+            // The shares of the scene's width and height it is drawn at
+            // (runtime/scene_share.h).
+            static constexpr uint32_t kLevels = scene_share::kLevels;
+            // How many of the shares this run steps through, and which is
+            // the first, where the scene starts and the most it is drawn at:
+            // the usual ones, and on a Mali the three below (MW2_SCENE_FLOOR
+            // and MW2_SCENE_CEILING say; scene_share::Plan).
+            uint32_t levels = scene_share::kUsualLevels, top = 0;
+            uint32_t usualLevels = scene_share::kUsualLevels;
             bool on = false;
             // MW2_SCENE_SHARE: no stepping, one step, or it and the whole
             // scene in turn every so many frames.
@@ -808,6 +856,13 @@ namespace vk::renderer::detail
         // the volume's size: the next resolve there fills one as well.
         std::unordered_map<uint32_t, VolumeShape> fetchedVolume;
         uint64_t resolveEpoch = 0;     // moves on at every resolve: resolvedTo may have changed
+        // Moves on when a resolve goes to an address none has gone to
+        // before (ResolveCopyFor): until it does, a fetch that found no
+        // copy at its address finds none.
+        uint64_t resolveDestinations = 0;
+        // A bit for each 4 KB of the bank a resolve has gone to: a fetch
+        // from a page without one has no copy to be looked for.
+        uint64_t resolvedPages[(1u << 17) / 64]{};
 
         // The binding each texture slot got from the last draw that bound it,
         // kept while neither epoch has moved (TexturesFor).
@@ -815,8 +870,15 @@ namespace vk::renderer::detail
         {
             uint32_t fetch[6];
             uint64_t id, epoch, resolveEpoch;
+            // For a fetch that found no resolve's copy at its address and
+            // was answered by the texture cache (`plain`): what
+            // vk::textures::NameOf said of the id, and resolveDestinations,
+            // then. While both stand the id is still the fetch's when an
+            // epoch has moved, and binding it again is vk::textures::Rebind.
+            uint64_t destinations;
+            uint32_t named;
             uint32_t copyScale;   // the scale of the resolve's copy bound, 0 for none
-            bool valid;
+            bool valid, plain;
             // The fetch is of a copy read back through the console's gamma
             // curve (bindings::PiecewiseReadBack), and what was bound for
             // it: the copy as stored, for a program that undoes the curve
@@ -824,14 +886,22 @@ namespace vk::renderer::detail
             bool readBack, piecewise;
         };
         TextureSlot textureSlots[vk::textures::kSlots]{};
-        // The last answers for any slot, by a hash of the fetch: 64 entries.
-        TextureSlot recentTextures[64]{};
-        uint64_t textureSlotsKept = 0, textureSlotsLookedUp = 0;
+        // The last answers for any slot, by a hash of the fetch. 1,024
+        // places: Modern Warfare 3's Survival draws with a few hundred
+        // textures at a time, and with 64 places most answers had been
+        // pushed out by another's before they were asked for again -- nine
+        // in ten of the lookups a frame made were for that.
+        TextureSlot recentTextures[1024]{};
+        uint64_t textureSlotsKept = 0, textureSlotsBoundAgain = 0, textureSlotsLookedUp = 0;
         std::map<uint32_t, ResolveSurface> resolveSurfaces;
         std::map<RenderPassKey, VkRenderPass> legacyRenderPasses;
         std::map<FramebufferKey, VkFramebuffer> legacyFramebuffers;
 
         uint64_t frames = 0, draws = 0, drawsRecorded = 0;
+        // Hardware draws of a cutout that writes its depth and sent no tests
+        // of its own (bind_state.h, "Every hardware draw"), and the frames
+        // that had one.
+        uint64_t cutoutsOwed = 0, cutoutsOwedFrames = 0, cutoutsOwedFrame = UINT64_MAX;
 
         // ---- counted for the report only; kept through Shutdown ----
         uint64_t resolves = 0, submits = 0;
@@ -870,9 +940,99 @@ namespace vk::renderer::detail
         // How often it stood still for one a worker was building, how
         // often the pipeline came in that time, and the time.
         uint64_t pipelineWaits = 0, pipelineWaitsMet = 0, pipelineWaitMicroseconds = 0;
+        // MW2_MISS_SHARE_PCT (miss_budget.h): the share of a frame's colour
+        // draws that may be skipped for a pipeline still compiling before the
+        // next waits for its pipeline. 0, where the renderer is not a
+        // Mali's (renderer.cpp), is the rule that was: skip them all.
+        uint32_t missShare = 0;
+        // Whether a draw that is not of the scene is never skipped for a pipeline
+        // still compiling while missShare is on (MW2_MISS_UI_WAIT, miss_budget.h).
+        bool missUiWaits = true;
+        // The colour draws of this frame (`frame`, in g.frames) that asked for
+        // a pipeline, and the ones of them skipped for it.
+        struct MissBudget { uint64_t frame = ~uint64_t(0), seen = 0, missed = 0; };
+        MissBudget missBudget;
+        // Pipelines waited for past the share, those that came in time, the
+        // time stood still for them, and the draws skipped within the share
+        // (a Mali's only: all are 0 elsewhere).
+        uint64_t missWaits = 0, missWaitsMet = 0, missWaitMicroseconds = 0, missSkipped = 0;
+        // Pipelines not built in miss_budget::kWaitMilliseconds of waiting: skipped from then on.
+        std::unordered_set<PipelineKey, WordsHash> missGivenUp;
+        // The waits of the run of them going on (those within a second and a
+        // half of the last), the end of the last, and whether the player has
+        // been told (NoteMissWait).
+        uint64_t missRunMicroseconds = 0;
+        int64_t missLastWaitUs = 0, missNoticeUs = 0;
+        bool missNoticeShown = false;
+        // The title's clearing rectangles (renderer_draw.cpp). The colour+depth one last
+        // drawn, as the title named it and where it went: the wide half of a pair goes
+        // where the half before it did.
+        struct ClearHalf
+        {
+            uint64_t draw = 0;
+            uint32_t colourTile = 0, depthTile = 0, format = 0;
+            uint32_t pitch = 0, samples = 0;        // as named
+            uint32_t usedPitch = 0, usedSamples = 0;
+        } clearHalf;
+        // The look-ahead (MW2_MISS_LOOKAHEAD=1; off unless asked):
+        // a draw that finds its pipeline not built has the command stream
+        // read on from there (gpu::detail::LookAhead), and the pipelines the
+        // draws it holds will ask for are given to the workers at once
+        // (vk::renderer::Foresee), so that a frame which needs forty of them
+        // has them built side by side while it stands still for the first.
+        // The consumer's alone.
+        bool lookAhead = false;
+        // With it, where the driver is given several creations at once
+        // (vk::pipeline::OneCreation off): the consumer builds the next
+        // pipeline of the frame itself while it stands still for one a worker
+        // is building (HelpWorkers; MW2_MISS_HELP=0 leaves it standing).
+        bool missHelp = false;
+        struct Ahead
+        {
+            // The pipelines it has named or a draw has missed: one of them
+            // missed again says nothing new of the stream.
+            std::unordered_set<PipelineKey, WordsHash> seen;
+            // Those it asked the workers for that no draw has asked for
+            // yet: such a one goes into the next run's list at its first draw
+            // (PipelineWhenReady), and one never drawn with into none.
+            std::unordered_set<PipelineKey, WordsHash> unrecorded;
+            // The shaders and registers the last draw foreseen was named
+            // from: the draws after it with the same name the same pipeline.
+            // (The clip control's bit is in it: a rectangle list drawn with
+            // clipping off is named with another vertex program.)
+            uint64_t lastVertex = 0, lastPixel = 0;
+            uint32_t lastState[12]{};
+            bool lastValid = false;
+            // The clearing rectangle last foreseen and where it would go, and
+            // the draws the reading has passed, drawn or not: the look-ahead's
+            // own State::clearHalf and State::draws. The wide half of a pair
+            // is named with the surface of the half foreseen before it, as it
+            // is drawn into the one the half drawn before it went to; a
+            // reading that begins at a draw is given that draw's half
+            // (DrawInSlot), so that one begun between the two halves names
+            // the second as it is drawn.
+            ClearHalf clearHalf;
+            uint64_t passed = 0;
+            // Draws foreseen, the pipelines never built they named (asked of
+            // the workers), those of them a draw then used, the draws that
+            // missed a pipeline the look-ahead had not named (each of those
+            // has the stream read again from its place), and the pipelines
+            // the consumer built itself while it stood still (missHelp).
+            uint64_t draws = 0, asked = 0, used = 0, unforeseen = 0, helped = 0;
+        };
+        Ahead ahead;
         // Draws that found their slot's share of the arena full and were
         // made in the next slot's instead (vk::renderer::Draw).
         uint64_t arenaSpills = 0;
+        // Copies of a vertex window whose biased byte base wrapped below the
+        // share's start (vertex_window::Dword): the vertex program adds the
+        // vertex's byte displacement before shifting to dwords, so these read
+        // right on every driver; counted for the report.
+        // Draws whose vertex indices the chip clamps to its bounds or wraps
+        // through its 24 bits, so the mapping is not the offset added to each
+        // index (vertex_window::Index): they are mapped per index and, for a
+        // draw without indices, given an index buffer of their own.
+        uint64_t windowsWrappedBase = 0, drawsPastIndexBounds = 0;
         uint64_t arenaWritten[kArenaKinds]{}, arenaReused[kArenaKinds]{};
         // The most of a share its kept vertex data took, and how often a
         // slot let the ranges it had not drawn from lately go, or all of
@@ -881,6 +1041,17 @@ namespace vk::renderer::detail
         uint64_t keptStale = 0, keptEmptied = 0;
         uint32_t arenaPeak = 0;
         uint64_t vertsTraced = 0, vertsMatched = 0;
+        // Wide halves drawn where the half before them was, and those of them the lowest
+        // sample count's surface of the row would have had; colour images a depth-only
+        // rectangle over their tiles cleared whole and in part; rectangle lists in window
+        // coordinates drawn with the title's clipping off, and those with a corner's depth
+        // outside 0..1; draws of a pixel program with a vector kill or predicate push
+        // that names no register (shader::Translation::unwrittenActs).
+        uint64_t clearsPaired = 0, clearsPairedElsewhere = 0, coloursClearedWhole = 0, coloursClearedInPart = 0;
+        uint64_t unclippedRectangles = 0, unclippedOutside = 0, unwrittenActDraws = 0;
+        // Of those cleared whole, the ones the rule before this one left: it wanted the
+        // rectangle across the surface's whole pitch and over every row of tiles of the image.
+        uint64_t coloursClearedAnew = 0;
         uint64_t passFrames = 0;
         std::vector<std::string> targetSummary;   // the report outlives the images
         uint64_t depthResolves = 0, resolveImagesMade = 0;
@@ -909,6 +1080,7 @@ namespace vk::renderer::detail
         // Which mesh: its first vertex buffer and its index buffer, physical.
         uint32_t vertexAddress = 0, indexAddress = 0;
         uint32_t depthControl = 0, blend = 0, colourMask = 0, modeCntl = 0, colourControl = 0;
+        uint32_t colourInfo = 0, alphaRef = 0, edramMode = 0;
         // Fingerprints: the float windows and fetch constants as the register
         // file holds them, a sample of the vertex windows and indices read.
         uint64_t vertexConstants = 0, pixelConstants = 0, fetchConstants = 0;
@@ -922,6 +1094,7 @@ namespace vk::renderer::detail
         uint64_t id = 0;
         uint32_t version = 0;      // times its image was staged; 0 for a resolve's
         bool resolved = false;     // a resolve's copy rather than guest memory
+        uint32_t words[6]{};       // the fetch constant as the title set it
     };
     // Null when no flash hunt is keeping frames.
     DrawRecord* BeginDrawRecord(const gpu::RegisterFile& r, uint64_t vertexShader,
@@ -943,6 +1116,9 @@ namespace vk::renderer::detail
     // A reason more than one file skips for. A reason's address is its key
     // (State::skipped), and a literal's is its own file's.
     inline constexpr char kArenaFull[] = "frame arena full";
+    // A draw whose indices and vertex index offset together leave the
+    // chip's 24 bits (vertex_window::Reach).
+    inline constexpr char kIndexOutOfReach[] = "vertex index offset takes its indices out of the chip's 24 bits";
 
     // Where draws read and write an attachment: colour at the output stage,
     // depth and stencil at both tests -- the late one for a shader that can
@@ -1017,6 +1193,10 @@ namespace vk::renderer::detail
         PFN_vkCmdSetStencilOpEXT setStencilOp = nullptr;
         PFN_vkCmdDrawMultiEXT drawMulti = nullptr;   // null without VK_EXT_multi_draw
         uint32_t multiDraw = 0;                      // the most one call may make
+        // No hardware draw is made without the depth and stencil tests sent
+        // since the draw before it (bind_state.h, AtDraws): 0 off, 1 on a
+        // Mali, 2 and 3 with more sent (MW2_STATE_AT_DRAWS).
+        uint32_t stateAtDraws = 0;
     };
     inline Dispatch dispatch;
 
@@ -1076,6 +1256,15 @@ namespace vk::renderer::detail
     {
         static const bool on = env::Number("MW2_ASYNC_PIPELINES") != 0;
         return on;
+    }
+
+    // The vertex index offset (gpu::IndexOffset) as the renderer applies it:
+    // the register where the title draws by it (State::indexOffset), else
+    // nought, which is a draw's path as the published build made it
+    // (vertex_window.h: an offset of nought is no offset at all).
+    inline int32_t DrawIndexOffset(const gpu::RegisterFile& r)
+    {
+        return g.indexOffset ? gpu::IndexOffset(r) : 0;
     }
 
     // The name of the pixel shader of a draw that leaves no colour behind
@@ -1139,10 +1328,9 @@ namespace vk::renderer::detail
     void DestroyTarget(Target& target);
     // A new target leaves UNDEFINED and is cleared before a pass loads it.
     void ClearNewTarget(Target& target);
-    // Opens a rendering instance over the two targets (closing the one open,
-    // if it is another), with the barriers a render pass's dependencies were.
-    void BeginRendering(Target& colour, const Target& depth, uint32_t width,
-                        uint32_t height);
+    // Opens a rendering instance over colour and (when used) depth/stencil,
+    // closing the previous instance.
+    void BeginRendering(Target& colour, const Target* depth, uint32_t width, uint32_t height);
     // After a segment boundary left to the recorder: opens the instance the
     // consumer has open again, if the boundary closed it.
     void ResumeRendering();
@@ -1159,7 +1347,11 @@ namespace vk::renderer::detail
                           VkImage into, VkImageView intoView, VkImageLayout before, VkPipelineStageFlags usedBy,
                           VkImageLayout after, VkAccessFlags readAs, VkPipelineStageFlags readBy);
     void ClearAliasedDepth(uint32_t fromTile);
-    void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t rows, uint32_t packed);
+    // How many colour images a depth-only rectangle cleared, whole and in part; `anew`, those
+    // of the whole ones the rule before this one left (State::coloursClearedAnew).
+    struct AliasedClears { uint32_t whole = 0, part = 0, anew = 0; };
+    AliasedClears ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t across, uint32_t down,
+                                     bool wholeRow, uint32_t packed);
     void ClearAfterResolve(const gpu::RegisterFile& r, const gpu::CopyControl& control);
 
     // The scene drawn smaller (renderer_scene.cpp). Whether the device and
@@ -1241,10 +1433,14 @@ namespace vk::renderer::detail
     inline uint8_t* ArenaAt(uint32_t at) { return g.arenaMapped + g.arenaBase + at; }
     // On the recorder: makes the draws DrawOp held back (vk::record::Joining).
     void MakeGatheredDraws();
+    void SettleGatheredDraws();
     // Written by the recorder alone, read by the report.
     struct GatheredCounts
     {
         std::atomic<uint64_t> draws{ 0 }, alone{ 0 }, runs{ 0 }, inRuns{ 0 };
+        // Hardware draws sent the tests again because they were owed them (bind_state.h, Since),
+        // and those begun by a draw that sent nothing of its own: a run cut in two.
+        std::atomic<uint64_t> testsAgain{ 0 }, bare{ 0 };
         static void Add(std::atomic<uint64_t>& counter, uint64_t n = 1)
         {
             counter.store(counter.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);
@@ -1265,6 +1461,8 @@ namespace vk::renderer::detail
         uint32_t entries = 0;   // how many it has: one for every 65,536 vertices it spans
         uint32_t base = 0;      // the guest index its first entry starts from
         const char* refused = nullptr;   // why it has no place, for Skip
+        bool indexed = false;  // the place has an index buffer: the draw is made indexed
+        bool nonlinear = false; // the chip clamps or wraps some of the draw's indices
     };
     // `entries` of the draw table for a draw whose index values, less `base`,
     // go up to `span`.
@@ -1275,8 +1473,16 @@ namespace vk::renderer::detail
     void WriteDrawTable(const DrawPlace& place, uint32_t record, const shader::Translation& program);
     // The dwords of a draw table entry on this device.
     uint32_t TableWords();
-    DrawPlace WriteIndices(uint32_t address, uint32_t count, bool wide,
+    // The chip adds an offset to each index, keeps 24 bits, then clamps to its
+    // bounds (vertex_window::Index). `lowest` and `highest` come back as the
+    // vertices the draw reaches after that mapping.
+    DrawPlace WriteIndices(const gpu::RegisterFile& r, uint32_t address, uint32_t count, bool wide,
                            uint32_t& lowest, uint32_t& highest);
+    // The same for a draw without indices, whose vertices the chip counts from
+    // the offset: an index buffer of the mapped vertices when they do not map
+    // consecutively (vertex_window::Reach).
+    DrawPlace WriteCountedIndices(const gpu::RegisterFile& r, uint32_t count,
+                                  uint32_t& lowest, uint32_t& highest);
     DrawPlace WriteRectangleIndices(uint32_t rectangles);
 
     // ---- renderer_pipelines.cpp ----
@@ -1312,9 +1518,11 @@ namespace vk::renderer::detail
     // Translates a shader and compiles it: module and, where the device has
     // them, its stage's pipeline library. `readBack`: the slots a pixel
     // program undoes the console's gamma curve in; `untested`: without the
-    // alpha test. Any thread.
+    // alpha test; `unclipped`: a vertex program with its depth clamped into
+    // the clip volume; `paramGen`: the temporary a pixel program's generated
+    // parameter is in. Any thread.
     Shader BuildShader(shader::Type type, const uint32_t* code, size_t words, uint32_t readBack = 0,
-                       bool untested = false);
+                       bool untested = false, bool unclipped = false, uint32_t paramGen = shader::kNoParamGen);
     // A shader compiled since the title loaded it, moved into `out`; waits for
     // one still compiling. False if it was never handed over.
     bool TakePrepared(uint64_t hash, Shader& out);
@@ -1361,6 +1569,30 @@ namespace vk::renderer::detail
     // never stands still for it.
     VkPipeline PipelineWhenReady(const PipelineKey& key, uint32_t depthControl, uint32_t modeCntl,
                                  bool mayWait, bool& compiling);
+    // A draw that would be skipped for a pipeline still compiling, past what
+    // State::missShare allows its frame (miss_budget.h): stands still until
+    // the workers have built it, asked for before the others, or for
+    // miss_budget::kWaitMilliseconds at most. True where it was built (`built`, null
+    // for one the driver refused). The consumer's to call.
+    bool WaitForMissedPipeline(const PipelineKey& key, uint32_t depthControl, uint32_t modeCntl,
+                               VkPipeline& built);
+    // A pipeline the look-ahead names (vk::renderer::Foresee) and nothing has
+    // built or asked for: given to the workers behind the ones asked for
+    // before it and ahead of those nothing waits for. The consumer's to call.
+    void AskAhead(const PipelineKey& key, uint32_t depthControl, uint32_t modeCntl);
+    // MW2_TRACE_LOOKAHEAD=1: a draw has missed a pipeline the look-ahead had
+    // not named. Logged with those it named for the same vertex shader that no
+    // draw has asked for yet: where its naming differs from the draw's.
+    // `variant`: the draw's pixel program is not the one the title loaded
+    // (the one made for the copies it reads back, Shader::readBack).
+    void TraceUnforeseen(const PipelineKey& key, bool variant);
+    // The player is told while the renderer's thread stands still for a
+    // level's pipelines one after another (a Mali's, miss_budget.h): once the
+    // waits of a run of them have taken a fifth of a second, until a second
+    // and a half has passed without one. `took` is the wait that ended.
+    // The consumer's to call.
+    void NoteMissWait(uint64_t tookMicroseconds);
+    void EndMissNotice();
     void ReportAsyncPipelines();
     const char* ShaderCachePath();
     // A pipeline the run needed, for the next one's start (g.recorded); the
@@ -1370,6 +1602,12 @@ namespace vk::renderer::detail
     // pipelines, or what the driver's cache holds. Any thread.
     void NoteUnsaved();
     void WriteShaderCache();
+    // The interpolators a pixel program read that a program with the
+    // generated parameter has taken the place of, from the cache's note or
+    // the module, where the module need not be made again to know it; false
+    // for any other program, and for one with a read-back
+    // (superseded_records.h). Consumer's thread.
+    bool SupersededMask(uint64_t pixel, uint32_t& interpolatorMask);
     // Both written whole, once the threads that add to them have stopped.
     void SaveCachesAtEnd();
     void PrewarmFromCache();
@@ -1393,6 +1631,13 @@ namespace vk::renderer::detail
     void SetCutsceneActive(bool active);
     void StartWarmupScheduler();
     void StopWarmupScheduler();
+    // The list of known pipelines (known_pipelines.h): whether this run uses
+    // it, once the device is known, and the programs handed over before
+    // then; nothing more asked of the warm-up, before its threads stop; and
+    // what the run made of the list, for the log.
+    void StartKnown();
+    void StopKnown();
+    void ReportKnown();
     // Called by renderer_frame after each vkQueueSubmit so the warmup worker
     // can throttle pipeline compilation during active rendering.
     void NoteRenderSubmit();
@@ -1424,8 +1669,9 @@ namespace vk::renderer::detail
     // because a frame read back has to be waited for.
     struct FrameReadBacks
     {
-        bool dump = false, keep = false;
-        bool Any() const { return dump || keep; }
+        // `hash`: MW2_FRAME_HASHES, a line a frame of what its pixels sign as.
+        bool dump = false, keep = false, hash = false;
+        bool Any() const { return dump || keep || hash; }
     };
     FrameReadBacks PlanReadBacks();
     ResolveRing* ResolvedAt(const gpu::TextureFetch& fetch);

@@ -15,13 +15,16 @@ the checks, their numbers and how they were measured.
 Needs Python 3.10, numpy and opencv-python (`pip install --user numpy opencv-python`).
 """
 import argparse
+import dataclasses
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,6 +37,7 @@ import device as phone  # noqa: E402
 import frames  # noqa: E402
 import gamelog  # noqa: E402
 import scenarios  # noqa: E402
+import screen  # noqa: E402
 
 # The most pictures kept for one run: a run that fails on every frame is
 # explained by its first few.
@@ -90,7 +94,8 @@ def measured(source, mask, cache, times=None):
 
 
 def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True, combat_from=None, play_from=0.0,
-            expect_driver=None, thresholds=None, by_hand=False, over_at=None):
+            expect_driver=None, thresholds=None, by_hand=False, over_at=None, rain=False, levels=0,
+            view_jumps=False, stopped=(), block_wall=False):
     """Checks a run's recordings (file, seconds of the run at its start), frames and log; returns the report."""
     thresholds = thresholds or detectors.Thresholds()
     out = Path(out)
@@ -98,6 +103,8 @@ def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True,
     # Everything before the scenario's play is a menu or a loading screen by its own account,
     # and everything after its level is over a results screen.
     exempt = ((0.0, play_from),) if play_from else ()
+    # A zombies game that ended: from the player going down the screen shows no world a flash can be judged in.
+    combat_from = detectors.combat_start(combat_from, log, thresholds)
     if over_at is not None:
         exempt += ((over_at, float("inf")),)
     findings = []
@@ -108,7 +115,7 @@ def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True,
         times = log.dump_seconds if log is not None and Path(recording).is_dir() else None
         m = measured(recording, mask, out / f"measurements_{index}.npz", times)
         context = detectors.Context(log=log, offset=offset, assume_play=assume_play, combat_from=combat_from,
-                                    exempt=exempt)
+                                    exempt=exempt, rain=rain, view_jumps=view_jumps, block_wall=block_wall)
         found = detectors.from_pictures(m, context, thresholds)
         # Segments overlap by a few seconds; what the one before saw is not said twice.
         found = [finding for finding in found if finding.seconds > covered]
@@ -134,7 +141,12 @@ def examine(recordings, out, log=None, dumps=None, mask="hud", assume_play=True,
             if finding.frame in saved:
                 pictures[id(finding)] = saved[finding.frame]
     if log is not None:
-        findings += detectors.from_log(log, thresholds, expect_driver, exempt, by_hand)
+        findings += detectors.from_log(log, thresholds, expect_driver, exempt, by_hand, levels)
+    for name, wanted, timeout, text in stopped:
+        findings.append(detectors.Finding(
+            "step", detectors.FAIL, 0.0,
+            f"the menu script stopped at its step \"{name}\": the screen did not show \"{wanted}\" in {timeout:g} s "
+            f"(it read: {text[:160]})"))
     findings.sort(key=lambda finding: (finding.severity != detectors.FAIL, finding.seconds))
     report = {
         "verdict": detectors.verdict(findings),
@@ -177,25 +189,164 @@ def write_report(report, out, name):
 # ---- runs on a phone
 
 
+def stays(target, phrase, reads=2, gap=0.7):
+    """Whether the screen still shows `phrase` on `reads` more reads, `gap` s apart: one read of a frame the
+    recognition garbled (a menu's words lost) must not decide that a menu is gone or that another is there."""
+    for _ in range(reads):
+        time.sleep(gap)
+        if not screen.shows(screen.read(target), phrase):
+            return False
+    return True
+
+
+def wait_stable(target, phrase, timeout):
+    """`screen.wait_for`, but a screen that shows the phrase in one read only counts when `stays` shows it on the
+    next ones too; (whether it did before `timeout` s, the last text read)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        shown, text = screen.wait_for(target, phrase, max(0.0, deadline - time.monotonic()))
+        if not shown:
+            return False, text
+        if stays(target, phrase):
+            return True, text
+        if time.monotonic() >= deadline:
+            return False, text
+
+
+def drive(scenario, target, clock, stopped, made, started, sends=None):
+    """The menus of a scenario, step by step as the screen shows each one, then the walk of its level.
+
+    A step that waits for a screen that does not come in its time stops the script: `stopped` gets its name and
+    what the screen said (the run is then reported as failed at that step); `made` lists the steps made, in order
+    (a step whose menu was already gone on every read is listed as "<name> (passed without a press)", so a PASS
+    has the same list whichever way the menus went), `started` the count of levels in play when the step that
+    starts the level was made, and `sends` (when given) the name of the step of each live script written, in
+    order: the game logs each one as `input: live at <second> s`."""
+    def live(step, script):
+        target.live(scenario.game, script)
+        if sends is not None:
+            sends.append(step.name)
+
+    for step in scenario.steps:
+        if step.after and step.after not in made:
+            continue
+        label = step.fail or step.name
+        try:
+            if step.wait:
+                shown, text = screen.wait_for(target, step.wait, step.timeout)
+                if not shown:
+                    stopped.append((step.name, step.wait, step.timeout, screen.normalise(text)))
+                    return
+            if step.passed:
+                # Sent, then the screen must show `passed` within `passed_timeout` s; a press that fell in the
+                # title's first-visit hold is kept and made when it ends, so the screen is given that long before
+                # the press is made again, at most `repeat` presses in all. A screen that is already past the
+                # step (`only_if` not shown at the start, and not on the next reads either) is not pressed. A menu
+                # that is not left in time is the run's failure, named, whatever the scene was after it.
+                pressed, left, text = 0, None, ""
+                while pressed < max(step.repeat, 1):
+                    if not pressed and step.only_if:
+                        text = screen.read(target)
+                        if not screen.shows(text, step.only_if) and stays(target, screen.absent(step.only_if), reads=3):
+                            text = screen.read(target)
+                            left = screen.shows(text, step.passed)
+                            made.append(f"{step.name} (passed without a press)")
+                            break
+                    if step.starts_level:
+                        started.append(len(clock.plays))
+                    if step.send:
+                        live(step, step.send)
+                    if not pressed:
+                        made.append(step.name)
+                    pressed += 1
+                    left, text = wait_stable(target, step.passed, step.passed_timeout)
+                    if left:
+                        break
+                if not left:
+                    stopped.append((label, step.passed, step.passed_timeout, screen.normalise(text)))
+                    return
+                time.sleep(step.settle)
+                continue
+            # A step with `only_if` is made while the screen shows it, up to `repeat` times (a first run has
+            # several screens of the same kind); any other step once.
+            sent = 0
+            while sent < max(step.repeat, 1):
+                if step.only_if and not screen.shows(screen.read(target), step.only_if):
+                    break
+                if step.starts_level:
+                    started.append(len(clock.plays))
+                if step.send:
+                    live(step, step.send)
+                if not sent:
+                    made.append(step.name)
+                sent += 1
+                time.sleep(step.settle)
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            stopped.append((step.name, step.wait, step.timeout, f"the screen could not be read: {error}"))
+            return
+    level = started[0] if started else scenario.level
+    if level is not None and clock.wait_play(level + 1, scenario.seconds) is not None:
+        live(scenarios.Step("the level's walk"), scenario.live_script())
+
+
+def matched_at(scenario, sends, log_text):
+    """The second of the run at which the game read the live script of the step that begins play (`begins_play`),
+    or None when there is no such step or its script was not read: the game's log has a line `input: live at
+    <second> s` for each live script, in the order they were written (`sends`). The second is the log line's own
+    time (the run's clock, as `in play at` is), not the `<second>` in it: that one counts from when the title first
+    reads its input, which was 14.6 s into a Black Ops III run on the Thor."""
+    names = [step.name for step in scenario.steps if step.begins_play]
+    if not names:
+        return None
+    seconds = [float(second) for second in re.findall(r"^\s*([\d.]+) \[\w\] input: live at [\d.]+ s", log_text, re.M)]
+    for index, name in enumerate(sends):
+        if name in names and index < len(seconds):
+            return seconds[index]
+    return None
+
+
 def record_on_device(scenario, name, serial, arguments):
     """One scenario on one phone, recorded; returns what checks it (a call), or its report when it was not run."""
     out = Path(arguments.out) / name / scenario.name
     out.mkdir(parents=True, exist_ok=True)
+    if scenario.blocked:
+        say(f"SKIP  {name}/{scenario.name}: {scenario.blocked}")
+        return {"verdict": "SKIP", "findings": [], "reason": scenario.blocked}
     target = phone.Device(serial, arguments.suffix)
-    image = target.disc_image(scenario.game, scenarios.DISC_IMAGES[scenario.game])
-    test_files = scenarios.TEST_FILES.get(scenario.game)
-    files = test_files or target.owner_game(scenario.game)
-    if image is None or not target.has(f"{files}/default.xex"):
-        say(f"SKIP  {name}/{scenario.name}: the game ({files}) or its disc image is not on this phone")
-        return {"verdict": "SKIP", "findings": [], "reason": "the game is not on this phone"}
+    if scenario.prepared:
+        # An app set up by hand: its game folder is where its own preferences say, and it is not installed here.
+        if not target.has(f"{target.external(scenario.game)}/game/default.xex"):
+            say(f"SKIP  {name}/{scenario.name}: {target.package(scenario.game)} is not set up on this phone")
+            return {"verdict": "SKIP", "findings": [], "reason": "the app is not set up on this phone"}
+        if scenario.needs_pack and scenario.needs_pack not in target.package_titles(scenario.game):
+            say(f"SKIP  {name}/{scenario.name}: {target.package(scenario.game)} has no content package "
+                f"“{scenario.needs_pack}”: the map is not in its menu")
+            return {"verdict": "SKIP", "findings": [], "reason": f"no “{scenario.needs_pack}” package on this phone"}
+    else:
+        image = target.disc_image(scenario.game, scenarios.DISC_IMAGES[scenario.game])
+        # The executables come from the folder a tester pushed (`scenarios.TEST_FILES`), never from the owner's
+        # installed app unless the run is told to (`--owner-files`): the owner's apps and folders are not read.
+        test_files = scenarios.TEST_FILES[scenario.game]
+        files = target.owner_game(scenario.game) if arguments.owner_files else test_files
+        if image is None:
+            say(f"SKIP  {name}/{scenario.name}: the disc image of {scenario.game} is not on this phone")
+            return {"verdict": "SKIP", "findings": [], "reason": "the game is not on this phone"}
+        if not target.has(f"{files}/default.xex"):
+            raise RuntimeError(
+                f"{scenario.game} has no executables on this phone: push default.xex and default_mp.xex of "
+                f"{scenario.game}/tu0 of a set-up checkout to {test_files} (adb push), or say --owner-files to copy "
+                f"them from the owner's installed app")
     level, heat = target.battery()
     if level < arguments.battery_floor:
         raise SystemExit(f"{name}: battery at {level}%: charge it before a run")
     say(f"{name}/{scenario.name}: {scenario.what} ({scenario.seconds} s; battery {level}%, {heat:.0f} C)")
     try:
-        target.install(scenario.game, arguments.apks)
-        # Advanced Warfare's install disc's packages lie beside its executables.
-        target.provision(scenario.game, image, files, packages=test_files is not None)
+        if scenario.prepared:
+            target.set_prefs(scenario.game, phone.RUN_PREFS)
+        else:
+            target.install(scenario.game, arguments.apks)
+            # Advanced Warfare's install disc's packages lie beside its executables.
+            target.provision(scenario.game, image, files, packages=not arguments.owner_files)
         switches = scenario.switches(f"{target.external(scenario.game)}/vqframes", arguments.dump_every)
         frame_log = f"{target.external(scenario.game)}/frames.csv"
         if arguments.frame_log is not None:
@@ -203,7 +354,13 @@ def record_on_device(scenario, name, serial, arguments):
             if arguments.frame_log:
                 switches["MW2_FRAME_LOG_SHADERS"] = arguments.frame_log
         switches.update(switch.split("=", 1) for switch in arguments.switch)
+        if scenario.level is not None or scenario.steps:
+            switches["MW2_INPUT_LIVE"] = f"{target.external(scenario.game)}/{phone.LIVE}"
         clock = target.start(scenario.game, scenario.title, switches)
+        stopped, made, started, sends = [], [], [], []
+        if scenario.level is not None or scenario.steps:
+            threading.Thread(target=drive, args=(scenario, target, clock, stopped, made, started, sends),
+                             daemon=True).start()
         try:
             # The menus before play are not recorded: three minutes of a segment are better spent on the level.
             record_from = max(0.0, scenario.play_from - arguments.lead)
@@ -220,7 +377,7 @@ def record_on_device(scenario, name, serial, arguments):
         if arguments.frame_log is not None:
             target.adb("pull", frame_log, str(out / "frames.csv"), check=True)
     finally:
-        if not arguments.keep:
+        if not arguments.keep and not scenario.prepared:
             target.remove(scenario.game)
     nought = clock.nought()
     if nought is None:
@@ -228,9 +385,22 @@ def record_on_device(scenario, name, serial, arguments):
 
     def check():
         log = gamelog.read(log_file)
+        judged = dataclasses.replace(scenario, level=started[0]) if started else scenario
+        play_from = judged.judged_from(log)
+        # The play window of a scenario whose menus are steps begins when the game read the live script of the
+        # step that begins play ("in the match": the walk), not at the clock's guess: a slow phone's menu seconds
+        # are never measured as play.
+        begun = matched_at(scenario, sends, Path(log_file).read_text(encoding="utf-8", errors="replace"))
+        if begun is not None:
+            play_from = max(play_from, begun)
         report = examine([(path, began - nought) for path, began in segments], out, log=log,
-                         dumps=dumps, mask="hud", combat_from=scenario.combat_from, play_from=scenario.play_from,
-                         expect_driver=arguments.driver, over_at=scenario.over_at(log))
+                         dumps=dumps, mask="hud", combat_from=judged.combat_at(log),
+                         play_from=play_from, expect_driver=arguments.driver,
+                         over_at=judged.over_at(log), rain=judged.rain, view_jumps=judged.view_jumps,
+                         levels=0 if judged.level is None else judged.level + 1, stopped=stopped,
+                         block_wall=judged.block_wall)
+        if scenario.steps:
+            (out / "steps.txt").write_text("\n".join(made) + "\n", encoding="utf-8")
         write_report(report, out, f"{name}/{scenario.name}")
         return report
 
@@ -303,7 +473,7 @@ def command_windows(arguments):
     # flash of one frame is seen one time in six and a patch only in a view
     # that stands, but what is seen is exact.
     report = examine([(dumped, 0.0)], out, log=log, mask="hud", play_from=scenario.play_from,
-                     combat_from=scenario.combat_from, over_at=scenario.over_at(log))
+                     combat_from=scenario.combat_from, over_at=scenario.over_at(log), block_wall=scenario.block_wall)
     write_report(report, out, f"windows/{scenario.name}")
     # A thousand frames are gigabytes; the pictures of the faults are kept.
     shutil.rmtree(dumped)
@@ -350,7 +520,8 @@ def command_calibrate(arguments):
         play_from = entry.get("play_from", 0.0)
         context = detectors.Context(log=log, assume_play=not entry.get("menu", False), offset=entry.get("offset", 0.0),
                                     combat_from=entry.get("combat_from"),
-                                    exempt=((0.0, play_from),) if play_from else ())
+                                    exempt=((0.0, play_from),) if play_from else (),
+                                    block_wall=entry.get("block_wall", False))
         if source.is_file() and source.suffix.lower() in (".png", ".jpg"):
             # One picture cannot show a fault lasting several frames: that the check sees it is its pass.
             failures = sorted({finding.check for finding in detectors.blocks(m, context, thresholds)})
@@ -392,15 +563,25 @@ def main():
         command.add_argument("--apks", default=os.environ.get("VISUALQA_APKS", "."),
                              help="the folder of <game>.vq.apk and <game>-game.vq.apk")
         command.add_argument("--suffix", default=".vq", help="the test app's package suffix")
+        command.add_argument("--serial", action="append", default=[], metavar="NAME=SERIAL",
+                             help="the adb serial of a phone that is on Wi-Fi, as the lock folder's devices.txt "
+                                  "names it (the third column), where the USB serial of `scenarios.DEVICES` is not")
         command.add_argument("--lock-dir", default=os.environ.get("VISUALQA_LOCK_DIR"),
                              help="the folder of device locks; a run without one must say --no-lock")
         command.add_argument("--no-lock", action="store_true", help="the phone is nobody else's")
         command.add_argument("--owner", default=os.environ.get("VISUALQA_OWNER", os.environ.get("USERNAME", "visualqa")),
                              help="the name written into the lock")
+        command.add_argument("--owner-files", action="store_true",
+                             help="copy the game's executables from the owner's installed app instead of the folder "
+                                  "pushed to /sdcard/Download/visualqa-<game> (scenarios.TEST_FILES): the owner's "
+                                  "apps are read only when this is said")
         command.add_argument("--driver", choices=("bundled", "system"), default="bundled",
                              help="the Vulkan driver a run must have used: a run on another one fails")
         command.add_argument("--dump-every", type=int, default=240,
                              help="the game writes every so many of its frames itself as well (0: none)")
+        command.add_argument("--bit-rate", type=int, default=None,
+                             help="the recording's bits a second (device.BIT_RATE, 12 million): a phone with no room "
+                                  "for 250 MB of recording says less and sees a flash less well")
         command.add_argument("--lead", type=float, default=12.0, help="seconds recorded before play")
         command.add_argument("--battery-floor", type=int, default=20)
         command.add_argument("--keep", action="store_true", help="leave the test app on the phone after the run")
@@ -440,6 +621,11 @@ def main():
     # `--suite` reads as the flag the release notes name it by.
     argv = ["suite" if argument == "--suite" else argument for argument in sys.argv[1:]]
     arguments = parser.parse_args(argv)
+    if getattr(arguments, "bit_rate", None):
+        phone.BIT_RATE = arguments.bit_rate
+    for given in getattr(arguments, "serial", []):
+        name, _, serial = given.partition("=")
+        scenarios.DEVICES[name] = serial
     if arguments.command in ("suite", "run") and not arguments.lock_dir and not arguments.no_lock:
         raise SystemExit("name the folder of device locks (--lock-dir or VISUALQA_LOCK_DIR), or say --no-lock")
     handler = {"suite": command_suite, "run": command_run, "windows": command_windows, "analyse": command_analyse,

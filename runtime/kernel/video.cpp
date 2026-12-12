@@ -7,9 +7,7 @@
 #include "../log.h"
 #include "../render_size.h"
 #include "../gpu/gpu.h"
-#ifdef MW2_ANDROID
-#include "../android/android.h"
-#endif
+#include "../away.h"
 
 #include <cstring>
 
@@ -40,7 +38,7 @@ namespace
         m->displayWidth   = kDisplayWidth;
         m->displayHeight  = kDisplayHeight;
         m->isInterlaced   = 0;
-        m->isWidescreen   = render::Widescreen(render::Frame());
+        m->isWidescreen   = render::VideoWidescreen();
         m->isHiDef        = 1;
         m->refreshRate    = FloatBits(60.0f);
         m->videoStandard  = 1;          // NTSC
@@ -99,7 +97,7 @@ PPC_FUNC(__imp__XGetDisplaySize)       { ctx.r3.u64 = 0; }
 PPC_FUNC(__imp__VdQueryVideoFlags)
 {
     // Widescreen | HiDef; the title only tests individual bits.
-    ctx.r3.u64 = render::Widescreen(render::Frame()) ? 0x00000003 : 0x00000002;
+    ctx.r3.u64 = render::VideoWidescreen() ? 0x00000003 : 0x00000002;
 }
 
 PPC_FUNC(__imp__VdGetCurrentDisplayInformation)
@@ -172,14 +170,12 @@ PPC_FUNC(__imp__VdSwap)
         while (i < kReservedDwords) dwords[i++] = kType2Nop;
     }
     gpu::Swap();
-#ifdef MW2_ANDROID
-    // The app is not in front: the title waits here, once a frame, until it
-    // is. Rendered on, its frames are let go unseen and the run takes more
-    // processor than it does in play (android::WaitWhilePaused). With other
+    // The game is away: the title waits here, once a frame, until it is
+    // back. Rendered on, its frames are let go unseen and the run takes more
+    // processor than it does in play (away::WaitWhilePaused). With other
     // players in the game it is not held, so their match goes on, and its
-    // frames come ten a second (android::PaceWhileAway).
-    if (!android::WaitWhilePaused()) android::PaceWhileAway();
-#endif
+    // frames come ten a second (away::PaceWhileAway).
+    if (!away::WaitWhilePaused()) away::PaceWhileAway();
     ctx.r3.u64 = 0;
 }
 

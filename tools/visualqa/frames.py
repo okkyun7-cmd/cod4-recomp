@@ -147,9 +147,16 @@ class Measurements:
     flash_moving: np.ndarray  # share of the frame that changed between the frames either side
     flash_x: np.ndarray       # where that patch is, as fractions of the frame
     flash_y: np.ndarray
+    flash_wide: np.ndarray    # that patch's width and height as fractions of the frame's
+    flash_high: np.ndarray
+    flash_lit: np.ndarray     # 1 where the patch is brighter than in both neighbours, 0 where it is darker
     blocks: np.ndarray        # rectangles of one size standing out from their surround
     blocks_regular: np.ndarray  # how nearly they stand on one lattice, 0-1
     blocks_side: np.ndarray   # their side in pixels of a frame 1920 wide
+    # How far the blocks moved since the frame before, together with what is round them, in pixels of a frame
+    # 1920 wide (lattice_moved); NaN where this frame has no lattice or its blocks are not found so in the frame
+    # before. The renderer's blocks stand on the frame's own grid; a wall of blocks moves with the picture.
+    blocks_moved: np.ndarray
     size: tuple = (0, 0)
     extra: dict = field(default_factory=dict)
 
@@ -163,7 +170,8 @@ class Measurements:
     @classmethod
     def load(cls, path):
         with np.load(path) as stored:
-            values = {name: stored[name] for name in cls.__dataclass_fields__ if name not in ("size", "extra")}
+            values = {name: stored[name] if name in stored.files else np.zeros(len(stored["seconds"]), np.float32)
+                      for name in cls.__dataclass_fields__ if name not in ("size", "extra")}
             return cls(size=tuple(int(v) for v in stored["size"]), **values)
 
 
@@ -187,6 +195,28 @@ _BLOCK_SURROUND = cv2.getStructuringElement(cv2.MORPH_RECT, (31, 31))
 # Warfare 3's Dome 0.92 in the middle frame and 0.86 or more in 436 of the
 # 477 frames counted before.
 BLOCK_FILL = 0.86
+# A wall of blocks a block's size moves with the picture, its blocks and what
+# is round them together; the renderer's blocks stand on the frame's own grid,
+# or come and go on it. lattice_moved looks for a frame's blocks in the frame
+# before within this reach (pixels of BLOCK_PICTURE): walls of glass blocks
+# recorded on the Retroid Pocket Flip 2 (two runs, 8 December 2026) moved 1 to
+# 9 a frame while the view turned and the player walked.
+BLOCK_REACH = 16
+# The blocks were in the frame before when this share of them stood out the
+# same way there, at one shift (those walls: 0.84 to 0.98 in 21 of their 23
+# frames counted; Modern Warfare 3's Dome's lattice: 0.5 or less in 191 of
+# its 244, new in its frame)...
+BLOCK_KEPT = 0.8
+# ...and what is round them (one block's side; their own pixels and two round
+# them left out) is found there too, this alike (normalised correlation, at
+# that shift or a pixel from it): those walls 0.86 to 0.99 in 19 of their 23
+# frames counted, the other four 0.14 to 0.81.
+BLOCK_REGION_ALIKE = 0.85
+_BLOCK_EDGE = np.ones((5, 5), np.uint8)
+# Blocks found a whole block along, across or down or both, within this many
+# pixels, came and went on their grid and stood: Dome's lattice came back a
+# block along in 2 frames, what was round it 0.86 and 0.88 alike.
+BLOCK_STEP_SLACK = 3
 
 
 def _on_a_lattice(centres, side):
@@ -203,8 +233,67 @@ def _on_a_lattice(centres, side):
     return best
 
 
-def block_lattice(picture, keep):
-    """Blocks left out of a picture: how many, how nearly on a lattice, and their side.
+def block_picture(picture):
+    """A picture as the block check reads it: grey, at BLOCK_PICTURE's size."""
+    return cv2.cvtColor(cv2.resize(picture, BLOCK_PICTURE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+
+
+def lattice_moved(before, grey, lattice, keep):
+    """How far a frame's blocks moved since the frame before, what is round them with them, in pixels of a frame
+    1920 wide; NaN where they are not found so in the frame before (they were not there, or what is round them
+    did not go with them), and 0 where they are found a whole block along (BLOCK_STEP_SLACK).
+
+    `before` and `grey` are the two frames (block_picture's), `lattice` block_lattice's last value for `grey`.
+    The blocks are laid on what stood out the same way in the frame before at every shift within BLOCK_REACH;
+    the shift that covers most of them (the shortest, of equal ones) must cover BLOCK_KEPT of them, and what is
+    round them be found there, or a pixel from there, BLOCK_REGION_ALIKE alike.
+    """
+    if before is None or lattice is None:
+        return float("nan")
+    patches, labels, ids, side = lattice
+    blocks = np.isin(labels, ids)
+    downs, acrosses = np.nonzero(blocks)
+    top, bottom, left, right = int(downs.min()), int(downs.max()) + 1, int(acrosses.min()), int(acrosses.max()) + 1
+    reach = BLOCK_REACH
+    stood_out = ((cv2.morphologyEx(before, patches, _BLOCK_SURROUND) >= BLOCK_STEP) & keep).astype(np.float32)
+    around = cv2.copyMakeBorder(stood_out, reach, reach, reach, reach, cv2.BORDER_CONSTANT, value=0)
+    covered = cv2.matchTemplate(around[top:bottom + 2 * reach, left:right + 2 * reach],
+                                blocks[top:bottom, left:right].astype(np.float32), cv2.TM_CCORR) / float(blocks.sum())
+    most = float(covered.max())
+    if most < BLOCK_KEPT:
+        return float("nan")
+    downs, acrosses = np.nonzero(covered >= most - 1e-4)
+    shortest = int(np.argmin(np.hypot(acrosses - reach, downs - reach)))
+    across, down = int(acrosses[shortest]) - reach, int(downs[shortest]) - reach
+    margin = int(round(side))
+    height, width = grey.shape
+    top, bottom = max(0, top - margin), min(height, bottom + margin)
+    left, right = max(0, left - margin), min(width, right + margin)
+    round_them = cv2.dilate(blocks.astype(np.uint8), _BLOCK_EDGE)[top:bottom, left:right] == 0
+    region = grey[top:bottom, left:right].astype(np.float32)[round_them]
+    padded = cv2.copyMakeBorder(before.astype(np.float32), reach + 1, reach + 1, reach + 1, reach + 1,
+                                cv2.BORDER_REPLICATE)
+    # The region's place in the frame before, and a pixel round it: rows and columns from top + down - 1.
+    there = padded[top + down + reach:bottom + down + reach + 2, left + across + reach:right + across + reach + 2]
+    alike = -1.0
+    if region.std() > 0:
+        for by_down in range(3):
+            for by_across in range(3):
+                was = there[by_down:by_down + bottom - top, by_across:by_across + right - left][round_them]
+                if was.std() > 0:
+                    alike = max(alike, float(np.corrcoef(region, was)[0, 1]))
+    if alike < BLOCK_REGION_ALIKE:
+        return float("nan")
+    if max(abs(across), abs(down)) > BLOCK_STEP_SLACK and all(
+            min(abs(step), abs(abs(step) - side)) <= BLOCK_STEP_SLACK for step in (across, down)):
+        return 0.0
+    return float(np.hypot(across, down)) * 1920 / BLOCK_PICTURE[0]
+
+
+def block_lattice(grey, keep):
+    """Blocks left out of a picture (block_picture's): how many, how nearly on a lattice, their side, and the
+    lattice as lattice_moved takes it: the kind of patch (cv2.MORPH_BLACKHAT, darker, or TOPHAT), the patches'
+    labels, the labels of its blocks and their side at this size (None where there is none).
 
     Scene blocks that were not drawn (or drawn black, or alone drawn) are
     upright rectangles of one size standing on the lines of one lattice.
@@ -218,12 +307,11 @@ def block_lattice(picture, keep):
     Solar's honeycomb seen from further off, and a rack of round pipes
     there, are square and of a block's size, and are round: BLOCK_FILL.
     """
-    grey = cv2.cvtColor(cv2.resize(picture, BLOCK_PICTURE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-    best = (0, 0.0, 0.0)
+    best = (0, 0.0, 0.0, None)
     for patches in (cv2.MORPH_BLACKHAT, cv2.MORPH_TOPHAT):
         stands_out = cv2.morphologyEx(grey, patches, _BLOCK_SURROUND)
         found = ((stands_out >= BLOCK_STEP) & keep).astype(np.uint8)
-        count, _, boxes, centres = cv2.connectedComponentsWithStats(found, connectivity=4)
+        count, labels, boxes, centres = cv2.connectedComponentsWithStats(found, connectivity=4)
         if count < 7:
             continue
         boxes, centres = boxes[1:], centres[1:]
@@ -249,7 +337,8 @@ def block_lattice(picture, keep):
             continue
         # Across and down both: positions in one row are on a lattice across by chance one time in ten.
         regular = min(_on_a_lattice(across, side_across), _on_a_lattice(down, side_down))
-        best = (number, regular, float(side_across) * 2)
+        best = (number, regular, float(side_across) * 2,
+                (patches, labels, np.flatnonzero(alike) + 1, float(side_across)))
     return best
 
 
@@ -279,6 +368,8 @@ FLASH_MOVED_ALIKE = 0.35
 # The largest patches of a frame are tried in turn: behind a post that moved
 # there may be a patch that flashed.
 FLASH_PATCHES = 4
+# What `flash` returns, in the order of the rows it is kept in.
+FLASH_ROWS = ("flash", "flash_moving", "flash_x", "flash_y", "flash_wide", "flash_high", "flash_lit")
 # A post, a pillar or a wall's edge the player strafes past close moves
 # further in a frame than FLASH_REACH looks, and is in neither neighbour: an
 # upright band from the top of the picture down most of it, narrow, while
@@ -357,8 +448,10 @@ def flash(before, frame, after, seen):
         if _upright_band(box, seen, moving):
             continue
         height, width = frame.shape
-        return pixels / float(seen.sum()), moving, across / width, down / height
-    return 0.0, moving, 0.0, 0.0
+        left, top, wide, high = box
+        lit = float((2 * frame - before - after)[top:top + high, left:left + wide].mean() > 0)
+        return (pixels / float(seen.sum()), moving, across / width, down / height, wide / width, high / height, lit)
+    return 0.0, moving, 0.0, 0.0, 0.0, 0.0, 0.0
 
 
 def measure(frames, mask="hud", progress=None):
@@ -379,6 +472,8 @@ def measure(frames, mask="hud", progress=None):
     last = None
     last_row = None
     size = (0, 0)
+    # The frame before as the block check reads it, to say how far this frame's blocks moved.
+    block_before = None
     for row, frame in enumerate(frames):
         picture = frame.picture
         size = (picture.shape[1], picture.shape[0])
@@ -400,7 +495,7 @@ def measure(frames, mask="hud", progress=None):
         rows["white"].append(float((values > 235).mean()))
         rows["darkest"].append(float(np.percentile(values, 5)))
         rows["spread"].append(float(values.std()))
-        for name in ("flash", "flash_moving", "flash_x", "flash_y"):
+        for name in FLASH_ROWS:
             rows[name].append(0.0)
         if last is None:
             change, moved = 0.0, 0.0
@@ -416,13 +511,16 @@ def measure(frames, mask="hud", progress=None):
         if not repeated:
             if earlier is not None:
                 found = flash(earlier, last, small, seen)
-                for name, value in zip(("flash", "flash_moving", "flash_x", "flash_y"), found):
+                for name, value in zip(FLASH_ROWS, found):
                     rows[name][last_row] = value
             earlier, last, last_row = last, small, row
-        number, regular, side = block_lattice(picture, block_keep)
+        block_grey = block_picture(picture)
+        number, regular, side, lattice = block_lattice(block_grey, block_keep)
         rows["blocks"].append(number)
         rows["blocks_regular"].append(regular)
         rows["blocks_side"].append(side)
+        rows["blocks_moved"].append(lattice_moved(block_before, block_grey, lattice, block_keep))
+        block_before = block_grey
         if progress and row % 600 == 0:
             progress(frame)
     arrays = {name: np.array(values, np.float32) for name, values in rows.items()}

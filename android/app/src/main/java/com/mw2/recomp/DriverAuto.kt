@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /**
  * Files fetched for the driver screen: the catalog, a driver the catalog
@@ -19,25 +20,42 @@ object DriverFetch {
     const val DRIVER_LIMIT = 96L * 1024 * 1024
     private const val CATALOG_LIMIT = 1L * 1024 * 1024
 
+    private const val MOST_REDIRECTS = 3
+    private val REDIRECTS = setOf(301, 302, 303, 307, 308)
+
+    /**
+     * The connection to [address], answered 200. Redirects are followed here, by hand, at most [MOST_REDIRECTS],
+     * each to an HTTPS address only, and the name of every hop is looked up through [NameLookup]: a release asset
+     * is served from another host than the one its link is on, and the connection's own lookup of that one
+     * would have no limit.
+     */
     private fun open(address: String): HttpURLConnection {
-        val url = URL(address)
-        val beside = BuildConfig.DEBUG && url.host == "127.0.0.1"
-        if (url.protocol != "https" && !beside) throw IOException("not an https address")
-        val connection = url.openConnection() as HttpURLConnection
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 30_000
-        connection.setRequestProperty("User-Agent", "recomp-android")
-        val code = connection.responseCode
-        // A redirect is followed only to another HTTPS address (HttpURLConnection never changes protocol).
-        if (connection.url.protocol != "https" && !beside) {
-            connection.disconnect()
-            throw IOException("redirected away from https")
+        var url = URL(address)
+        for (hop in 0..MOST_REDIRECTS) {
+            val beside = BuildConfig.DEBUG && url.host == "127.0.0.1"
+            if (url.protocol != "https" && !beside) throw IOException(if (hop == 0) "not an https address" else "redirected away from https")
+            // The name is looked up here, and given up on after a while: the connection's own timeouts begin once it has an address.
+            NameLookup.resolve(url.host)
+            val connection = url.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("User-Agent", "recomp-android")
+            val code = connection.responseCode
+            if (code in REDIRECTS) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrEmpty()) throw IOException("the server redirected without saying where")
+                url = URL(url, location)
+                continue
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                connection.disconnect()
+                throw IOException("the server answered $code")
+            }
+            return connection
         }
-        if (code != HttpURLConnection.HTTP_OK) {
-            connection.disconnect()
-            throw IOException("the server answered $code")
-        }
-        return connection
+        throw IOException("too many redirects")
     }
 
     /** The file at [address] into [target]; returns its SHA-256. [progress] hears the bytes done and their number (-1 unknown). */
@@ -107,6 +125,10 @@ object DriverFetch {
  * catalog's -- and then proven: the self-test (DriverSelfTest) has to draw
  * its frame right on this phone before the driver is selected. One that
  * fails is written down and the next is tried, down to the phone's own.
+ * A test that says nothing of the driver -- its process was ended from
+ * outside, or never began -- is not a failure: it is made again at once,
+ * and if that says nothing either the driver stays the choice, untested,
+ * and is tested again at the next start (DriverSelfTest.Result.verdict).
  *
  * A player who has chosen a driver keeps it (Prefs.driverChoiceMade): it is
  * tested once, they are told if it fails, and where it does not run the game
@@ -125,6 +147,7 @@ object DriverAuto {
     private const val CATALOG_ASSET = "drivers/catalog.json"
     private const val CATALOG_FILE = "driver-catalog.json"
     private const val CATALOG_EVERY_MS = 24L * 60 * 60 * 1000
+    private const val CATALOG_WAIT_MS = 3_000L
     private val lock = Any()
     private const val NOT_STARTED = DriverSelfTest.NOT_STARTED
 
@@ -145,7 +168,9 @@ object DriverAuto {
 
     /**
      * Asks the project's release for a newer catalog, once a day at the
-     * most. Blocks; a failure leaves what there is.
+     * most. Blocks, for as long as the network takes (the name lookup for at
+     * most NameLookup.WITHIN_MS, the connection's own timeouts after it); a
+     * failure leaves what there is.
      */
     fun refreshCatalog(context: Context, prefs: Prefs, now: Long = System.currentTimeMillis(), force: Boolean = false) {
         if (BuildConfig.DRIVER_CATALOG_URL.isEmpty()) return
@@ -155,13 +180,24 @@ object DriverAuto {
             val text = DriverFetch.catalogText(BuildConfig.DRIVER_CATALOG_URL)
             val fetched = DriverCatalog.parse(text) ?: throw IOException("not a catalog this app reads")
             if (fetched.version > catalog(context).version) {
-                File(context.filesDir, CATALOG_FILE).writeText(text)
+                // Whole or not at all: the pass reads this file while the fetch, on a thread of its own, may still be at it.
+                val file = File(context.filesDir, CATALOG_FILE)
+                val partial = File(file.path + ".part")
+                partial.writeText(text)
+                if (!partial.renameTo(file)) {
+                    partial.delete()
+                    throw IOException("the catalog could not be kept")
+                }
                 log(context, "catalog ${fetched.version} fetched (${fetched.drivers.size} drivers)")
             }
         } catch (error: Exception) {
             log(context, "the catalog could not be fetched: ${error.message}")
         }
     }
+
+    /** [refreshCatalog] on a thread of its own, for a pass that must not wait for the network (run). */
+    private fun refreshCatalogBeside(context: Context, prefs: Prefs): Thread =
+        thread(name = "catalog-refresh", isDaemon = true) { refreshCatalog(context, prefs) }
 
     fun metered(context: Context): Boolean =
         (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
@@ -226,20 +262,47 @@ object DriverAuto {
 
     class HashMismatch(message: String) : IOException(message)
 
-    /** Runs the self-test on [driver] (null: the phone's own) and writes down what it said under [id]. Blocks. */
+    /**
+     * Runs the self-test on [driver] (null: the phone's own) and writes down what it said under [id]. Blocks.
+     * A test that ended with nothing said of the driver, or with its process dead and nothing to say whose
+     * doing that was, is made once more at once (DriverSelfTest.again, DriverSelfTest.confirm); what still
+     * is no verdict is in the log and the checks' lines and nowhere else.
+     */
     fun test(context: Context, prefs: Prefs, driver: DriverStore.Driver?, id: String): DriverSelfTest.Result {
-        val result = DriverSelfTest.run(context, driver)
         val name = driver?.name ?: "the phone's own driver"
+        var result = DriverSelfTest.run(context, driver)
         log(context, "self-test of $name [$id]: ${result.line()}")
-        // A test that could not be run says nothing of the driver.
-        if (result.passed || !result.reason.startsWith(NOT_STARTED)) {
+        if (DriverSelfTest.again(result)) {
+            val second = DriverSelfTest.run(context, driver)
+            log(context, "self-test of $name [$id], made again: ${second.line()}")
+            result = DriverSelfTest.confirm(result, second)
+            if (result != second) log(context, "self-test of $name [$id], the two together: ${result.line()}")
+        }
+        // A test that says nothing of the driver is not written down against it.
+        if (result.verdict) {
             val before = prefs.driverVerdicts[id]
             // A run that showed a picture is not undone by a later pass.
             if (!(result.passed && before == "good")) prefs.noteDriverVerdict(id, if (result.passed) "ok" else "fail: ${result.reason}")
+            // The way the game is to draw on it: the usual one unless the test passed only drawn another way.
+            prefs.noteDriverForm(id, result.form)
+            if (id in prefs.driverUnsettled) prefs.driverUnsettled = prefs.driverUnsettled - id
         }
         val checks = prefs.driverChecks.lineSequence().filter { it.isNotEmpty() && !it.startsWith("$id: ") }.toList()
         prefs.driverChecks = (checks + "$id: ${result.line()}").takeLast(8).joinToString("\n")
         return result
+    }
+
+    /**
+     * [id]'s test gave no verdict at this start either: counted, and true while it is to be tested again at
+     * the next start (DriverSelfTest.UNSETTLED_STARTS). The driver stays in use meanwhile and after.
+     */
+    private fun unsettled(context: Context, prefs: Prefs, id: String): Boolean {
+        val starts = (prefs.driverUnsettled[id] ?: 0) + 1
+        prefs.driverUnsettled = prefs.driverUnsettled + (id to starts)
+        val again = DriverSelfTest.testedAgainAfter(starts)
+        log(context, "$id stays in use untested: its test gave no verdict ($starts of ${DriverSelfTest.UNSETTLED_STARTS} starts in a row); " +
+            if (again) "it is tested again at the next start" else "it is not tested again until the app, the catalog or the system changes")
+        return again
     }
 
     /** Selecting is not choosing: Prefs.driverChoiceMade is left alone. */
@@ -267,7 +330,11 @@ object DriverAuto {
      */
     fun run(context: Context, prefs: Prefs, allowMetered: Boolean = false, force: Boolean = false): Outcome = synchronized(lock) {
         val app = context.applicationContext
-        refreshCatalog(app, prefs)
+        // The catalog is asked for beside this pass and waited for a moment: a network that answers does so in a
+        // fraction of a second, so the first start still chooses with the newest list, and one that does not (a Wi-Fi
+        // that carries nothing: the name lookup alone ran 40 to 57 seconds on a phone) holds the start no longer than
+        // CATALOG_WAIT_MS. What arrives after that is used from the next pass: key() has the catalog's version.
+        refreshCatalogBeside(app, prefs).join(CATALOG_WAIT_MS)
         val catalog = catalog(app)
         val text = gpuText(app)
         val gpu = Gpu.parse(text)
@@ -278,6 +345,9 @@ object DriverAuto {
         // Not when a run struck a driver out and asked for this pass (fallBack): that is to be remembered.
         if (prefs.driverVerdictsKey != key) {
             prefs.driverVerdicts = emptyMap()
+            prefs.driverForms = emptyMap()
+            prefs.driverLostDevices = emptyMap()
+            prefs.driverUnsettled = emptyMap()
             prefs.driverVerdictsKey = key
         }
         log(app, "choosing for ${gpu.vendor} ${gpu.model} (${gpu.name.ifEmpty { "unnamed" }}), Android API ${Build.VERSION.SDK_INT}," +
@@ -287,6 +357,11 @@ object DriverAuto {
             val result = test(app, prefs, selected, selectedId)
             // Not started (the app went out of sight): asked again at the next start.
             if (result.reason.startsWith(NOT_STARTED)) return Outcome(null, null)
+            // No verdict (the test's process was ended from outside): the choice stands, and is asked about again.
+            if (!result.verdict) {
+                if (!unsettled(app, prefs, selectedId)) prefs.driverAutoKey = key
+                return Outcome(null, null)
+            }
             prefs.driverAutoKey = key
             val name = selected?.name ?: app.getString(R.string.driver_system)
             return Outcome(if (result.passed) null else app.getString(R.string.driver_choice_failed, name, result.reason), null)
@@ -296,16 +371,24 @@ object DriverAuto {
         log(app, "ranked: " + ranked.joinToString(", ") { "${it.id} (${it.score}${if (it.knownGood) ", known good" else ""})" }.ifEmpty { "nothing" })
         var wants: DriverCatalog.Entry? = null
         var unfinished = false
+        var networkDown = false
         var firstFailure: String? = null
         for (choice in ranked) {
             val entry = choice.entry
             val driver = if (entry == null) null else try {
                 val unpacked = DriverStore(app).ofCatalog(entry, prefs)
                 val carried = entry.asset.isNotEmpty() && carries(app, entry)
-                if (unpacked == null && !carried && metered(app) && !allowMetered) {
+                val download = unpacked == null && !carried
+                if (download && metered(app) && !allowMetered) {
                     // Not fetched without leave: the next choice serves until the player answers.
                     if (wants == null) wants = entry
                     log(app, "${entry.id} is a download and the phone is on a metered network: the player is asked")
+                    continue
+                }
+                if (download && networkDown) {
+                    // A fetch of this pass found the network not answering: the ones after it are not each made to wait.
+                    log(app, "${entry.id} is a download and the network is not answering: not asked again in this pass")
+                    unfinished = true
                     continue
                 }
                 install(app, prefs, entry)
@@ -313,11 +396,26 @@ object DriverAuto {
                 log(app, "${entry.id} could not be made ready: ${error.message}")
                 // A file that is not the catalog's is never tried again; no network is.
                 if (error is HashMismatch) prefs.noteDriverVerdict(entry.id, "fail: ${error.message}") else unfinished = true
+                if (NameLookup.down(error)) networkDown = true
                 continue
             }
             val result = test(app, prefs, driver, choice.id)
             if (!result.passed) {
                 if (result.reason.startsWith(NOT_STARTED)) return Outcome(null, null)
+                if (!result.verdict) {
+                    // Nothing is known against it: it is the choice all the same, and the ones ranked after it
+                    // are not tried in its place. A killed test is not a broken driver (the AYN Thor, 3 December
+                    // 2026: six drivers' tests ended for memory in a row and the seventh, ranked last, was selected).
+                    val before = prefs.driverPicked
+                    select(prefs, driver, choice.id)
+                    log(app, "selected ${choice.id}, untested" + if (before.isNotEmpty() && before != choice.id) " in place of $before" else "")
+                    if (!unsettled(app, prefs, choice.id) && wants == null && !unfinished) prefs.driverAutoKey = key
+                    val name = entry?.name ?: app.getString(R.string.driver_system)
+                    val message = firstFailure?.let {
+                        app.getString(R.string.driver_auto_switched, it.substringBefore(": "), it.substringAfter(": "), name)
+                    }
+                    return Outcome(message, wants)
+                }
                 if (firstFailure == null) firstFailure = "${entry?.name ?: app.getString(R.string.driver_system)}: ${result.reason}"
                 continue
             }
@@ -362,6 +460,37 @@ object DriverAuto {
             choice.entry == null || store.ofCatalog(choice.entry, prefs) != null
         } ?: return null
         return ready.entry?.let { store.ofCatalog(it, prefs) } to ready.id
+    }
+
+    /**
+     * What the launcher is to tell the player of a lost device, and for which run.
+     * Null both when no run ended that way and when the player was told already.
+     */
+    class LostTold(val key: String, val message: String)
+
+    /**
+     * After a run that ended because the graphics driver lost the Vulkan device
+     * (DeviceLost): counted against the driver the run was on, once
+     * ([Prefs.deviceLostCounted]), and its message for the player, until the
+     * launcher has shown it ([Prefs.deviceLostTold], set by the dialog that shows it).
+     * Written down only: the driver's verdict stays and nothing is switched or
+     * refused for it, since a lost device may be a one-off or this app's renderer
+     * on a sound driver.
+     */
+    fun afterLostDevice(context: Context, prefs: Prefs): LostTold? = synchronized(lock) {
+        val marker = DeviceLost.read(context) ?: return@synchronized null
+        val catalog = catalog(context)
+        val who = DeviceLost.who(marker, prefs.driverRuns, current(context, prefs, catalog).second)
+        if (marker.key != prefs.deviceLostCounted) {
+            prefs.deviceLostCounted = marker.key
+            val lost = prefs.noteLostDevice(who.id)
+            log(context, "the run of pid ${marker.pid} on ${who.id} ended because the graphics driver lost the Vulkan device" +
+                " (${marker.device}, ${marker.driver.ifEmpty { marker.opened }}), $lost on this driver on this phone; the driver is not struck out for it")
+        }
+        if (marker.key == prefs.deviceLostTold) return@synchronized null
+        val store = DriverStore(context)
+        val name = store.list().firstOrNull { store.idOf(it, prefs, catalog) == who.id }?.name ?: who.id.removePrefix("dir:")
+        LostTold(marker.key, DeviceLost.message(context, who.own, name))
     }
 
     /**

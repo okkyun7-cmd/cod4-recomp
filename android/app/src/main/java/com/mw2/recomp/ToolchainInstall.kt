@@ -192,13 +192,16 @@ object ToolchainInstall {
             val answered = PendingIntent.getBroadcast(
                 context, id, Intent(context, ToolchainInstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or mutable,
             )
+            val allowed = context.packageManager.canRequestPackageInstalls()
             synchronized(lock) {
                 session = id
                 answer = null
                 confirmation = null
                 asked = false
-                allowedAtCommit = context.packageManager.canRequestPackageInstalls()
+                allowedAtCommit = allowed
             }
+            // Kept past this process: the system ends the app when the player allows it to install packages (SetupResume).
+            SetupResume.questionPut(context, allowed)
             opened.commit(answered.intentSender)
         }
     }
@@ -238,6 +241,7 @@ object ToolchainInstall {
      * the megabytes downloaded and their number.
      */
     fun run(context: Context, kit: GameBuild.Kit, automatic: Boolean, progress: (Int, Int) -> Unit): Result {
+        clearRefused(context)
         val result = attempt(context, kit, automatic, progress)
         // The player was sent to Settings by Android's question and allowed this
         // app there. Android ends the question when they come back and reports
@@ -246,13 +250,18 @@ object ToolchainInstall {
         // to install (seen on the Retroid Pocket Flip 2, Android 13). Once only: a
         // session committed with the permission is never repeated for an answer of no.
         val again = synchronized(lock) { retriesAfterSettings(result, allowedAtCommit, context.packageManager.canRequestPackageInstalls()) }
-        return if (again) attempt(context, kit, automatic, progress) else result
+        val last = if (again) attempt(context, kit, automatic, progress) else result
+        when {
+            last is Result.Installed -> clearRefused(context)
+            last is Result.Failed && !downloadFailed -> noteRefused(context, last.message)
+        }
+        return last
     }
 
     private fun attempt(context: Context, kit: GameBuild.Kit, automatic: Boolean, progress: (Int, Int) -> Unit): Result {
         // A session from an earlier run that Android has not answered, or has
         // answered since: its answer is this run's.
-        if (synchronized(lock) { session != -1 }) return await()
+        if (synchronized(lock) { session != -1 }) return awaitAnswer(context)
         if (automatic && (!Toolchain.present(context) || metered(context))) return Result.Left
         val file = File(context.cacheDir, kit.toolchainAsset)
         downloadFailed = false
@@ -274,17 +283,27 @@ object ToolchainInstall {
         } catch (error: Exception) {
             return Result.Failed(error.message ?: error.toString())
         }
-        val result = await()
+        val result = awaitAnswer(context)
         if (result is Result.Installed) file.delete()
         return result
     }
 
+    /** [await], and the question is no longer a pending one (SetupResume) when it ended in an answer. */
+    private fun awaitAnswer(context: Context): Result = await().also { if (it !is Result.Asked) SetupResume.questionAnswered(context) }
+
     /** Android's answer to the session, from ToolchainInstallReceiver. */
     internal fun answered(context: Context, intent: Intent) {
+        val from = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        var ended = false
         val idle = synchronized(lock) {
+            // The system answers the sessions the app abandoned too (commit): the one a process that was ended
+            // left, when the player allowed installs in Settings, comes in as an abort while the new session's
+            // question is on its way, and took that question away (aw#16, HyperOS).
+            if (!isCurrent(from, session)) return
             when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+                    confirmationAt = SystemClock.elapsedRealtime()
                     asked = false
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
@@ -302,12 +321,18 @@ object ToolchainInstall {
                 }
             }
             lock.notifyAll()
+            ended = answer != null
             answer != null && waiting == 0
         }
+        // Whatever it was, the question is not a pending one now (SetupResume).
+        if (ended) SetupResume.questionAnswered(context)
         // The player has answered a question the build stopped at: it
         // carries on, and says so itself if that answer was no.
         if (idle) GameBuildService.resumeIfInterrupted(context)
     }
+
+    /** Whether an answer from session [from] (-1: the system did not say) is the one in hand, [session], and not a stale one's. */
+    internal fun isCurrent(from: Int, session: Int): Boolean = from == -1 || from == session
 
     /**
      * An aborted session that was committed while the app was not allowed to
@@ -316,6 +341,64 @@ object ToolchainInstall {
      */
     internal fun asksNow(asked: Boolean, allowedAtAsk: Boolean, allowedNow: Boolean): Boolean =
         !asked || (!allowedAtAsk && allowedNow)
+
+    // ---- when Android's question is not answered or the install fails (ToolsHelp.kt) ----
+
+    private fun store(context: Context) = context.getSharedPreferences("toolchain-install", Context.MODE_PRIVATE)
+
+    /**
+     * Why the last install of the build tools ended without them, in Android's words ("Android did not answer
+     * the install" after [ANSWER_MS] with no question and no answer at all: aw#16 on HyperOS, bo3#3 on a TECNO
+     * with Android 15, 444 s in), or null: it is installed, or has not failed since the last try. Kept past
+     * the process, for the screen that offers the player another way (ToolsHelp). A download that did not
+     * come is not this: the connection is the thing to look at ([downloadFailed]).
+     */
+    fun refused(context: Context): String? = store(context).getString("refused", null)
+
+    private fun noteRefused(context: Context, message: String) {
+        store(context).edit().putString("refused", message).apply()
+        Trail.note(context, "setup: the build tools were not installed: $message")
+    }
+
+    internal fun clearRefused(context: Context) {
+        store(context).edit().remove("refused").apply()
+    }
+
+    /** When Android's question came, on the elapsed-realtime clock: it is not asked for the player's answer to that by its own length. */
+    @Volatile
+    private var confirmationAt = 0L
+
+    /**
+     * How long Android's question has been waiting for the player's answer, or null where none is. A question
+     * that no screen shows (some systems never put it up) or that cannot be answered stays here for good.
+     */
+    fun questionOpenMs(): Long? = if (confirmation == null) null else SystemClock.elapsedRealtime() - confirmationAt
+
+    /**
+     * The build tools are installed some other way (the player installed the package by hand): the session and
+     * the question in hand are dropped, and a build that waits on them is told the answer: installed.
+     */
+    fun reset(context: Context) {
+        synchronized(lock) {
+            confirmation = null
+            asked = false
+            // A late answer of the abandoned session is nobody's.
+            session = -1
+            answer = if (waiting > 0) Result.Installed else null
+            lock.notifyAll()
+        }
+        try {
+            val installer = context.packageManager.packageInstaller
+            for (old in installer.mySessions) {
+                try {
+                    installer.abandonSession(old.sessionId)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+        SetupResume.questionAnswered(context)
+    }
 
     internal fun retriesAfterSettings(result: Result, allowedAtCommit: Boolean, allowedNow: Boolean): Boolean =
         result is Result.Failed && result.aborted && !allowedAtCommit && allowedNow

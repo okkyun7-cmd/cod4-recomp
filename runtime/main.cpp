@@ -1,14 +1,17 @@
 #include <ppc_recomp_shared.h>
 #include "title.h"
+#include "achievements.h"
 #include "guest_memory.h"
 #include "guest.h"
 #include "log.h"
 #include "stutters.h"
+#include "away.h"
 #include "diagnostics.h"
 #include "env.h"
 #include "kernel/kernel.h"
 #include "kernel/volume.h"
 #include "gpu/gpu.h"
+#include "gpu/stream.h"
 #include "gpu/vulkan/pipeline.h"
 #include "gpu/vulkan/presenter.h"
 #include "gpu/vulkan/renderer.h"
@@ -27,6 +30,7 @@
 #include "adaptive.h"
 #include "report.h"
 #include "settings.h"
+#include "title_pulse.h"
 #if MW2_SPLIT_GAME
 #include "android/game_library.h"
 #endif
@@ -53,6 +57,7 @@ static void ReportAll()
     kernel::ReportUnimplemented();
     kernel::ReportMissingFiles();
     kernel::ReportMemory();
+    kernel::ReportWakesKept();
     gpu::Report();
     player::Report();
     engine::ReportPredicateWaits();
@@ -89,7 +94,11 @@ void crash::RequestExit(const char* why)
         LOGI("--------------------------------------------------");
         LOGI("exiting: %s", why);
         crash::StopHangMonitor();
+        online::Stop();
         stutters::Ending();
+        // Nothing held at the pause gate: the shutdown joins the ring
+        // consumer and the blank timer.
+        away::Release();
         gpu::Shutdown();
         ReportAll();
         install::StartNextTitle();
@@ -187,6 +196,22 @@ int mw2::Run(int argc, char** argv)
 
     // Before any switch is read, the log's among them.
     const std::string kept = settings::Load(install::Folder(argc, argv) / ".env");
+#ifdef MW2_ANDROID
+    // The game folder's .env, for the graphics driver's variables
+    // (FD_DEV_FEATURES, TU_DEBUG, ...) and the diagnostic and experiment
+    // switches (MW2_TRACE_*, MW2_PIXEL_*, ...): the app's process is started
+    // by the system, so a player has no other way to give either, and the
+    // app's own settings (what the player chose in Settings, set before the
+    // run starts) are never taken from the file and always win. The folder
+    // is argv[2] (android/jni.cpp's GameThread).
+    std::string driverKept, switchesKept;
+    if (argc > 2)
+    {
+        const std::filesystem::path file = std::filesystem::path(argv[2]) / ".env";
+        driverKept = settings::LoadDriverVariables(file);
+        switchesKept = settings::LoadDiagnosticSwitches(file);
+    }
+#endif
 
     // MW2_LOG_FILE=<path> sends the log there instead of the terminal. Every
     // line this runtime writes goes to stderr, so a plain `> file` redirection
@@ -218,6 +243,10 @@ int mw2::Run(int argc, char** argv)
 
     LOGI("--- MW2 recompilation runtime (%s) ---", MW2_TITLE_NAME);
     if (!kept.empty()) LOGI("settings: %s", kept.c_str());
+#ifdef MW2_ANDROID
+    if (!driverKept.empty()) LOGI("settings: the game folder's .env gave the graphics driver %s", driverKept.c_str());
+    if (!switchesKept.empty()) LOGI("settings: the game folder's .env gave the run %s", switchesKept.c_str());
+#endif
     // MW2_DRIVER_ENV="NAME=value;NAME=value": variables for the graphics
     // driver (Mesa's TU_DEBUG, IR3_SHADER_DEBUG, ...), set before Vulkan is.
     // .env holds only this runtime's own switches, and on a phone the app's
@@ -252,6 +281,19 @@ int mw2::Run(int argc, char** argv)
         _exit(exitCode);
     }
 
+    // The relay server's name lookup and handshake take as long as the network
+    // takes, and the title's start used to stand still for all of it (40 to 57
+    // seconds, one lookup, on a phone with a dead Wi-Fi). They begin beside the
+    // executable's reading and the renderer's coming up (online::StartBeside,
+    // below), once the working directory is settled: what the start reads from
+    // the process is read there, on this thread, and handed to the thread it
+    // starts. Steam and lan start where they always did. Whichever way this
+    // function returns, the start beside the title is told to stop.
+    struct StopOnline
+    {
+        ~StopOnline() { online::Stop(); }
+    } stopOnline;
+
     // A player starts the executable with no arguments (runtime/install/); a
     // development run names the image, a flat PE or the XEX, and the game folder.
     install::Launch launch;
@@ -260,6 +302,7 @@ int mw2::Run(int argc, char** argv)
     {
         int exitCode = 0;
         if (!install::Prepare(argc, argv, launch, exitCode)) return exitCode;
+        online::StartBeside();   // Prepare has changed the working directory: the saves folder is where it is now
         // The launcher compiles every shader of the game into this cache
         // before the game first runs (launcher/precompile.cpp), and the game
         // draws only with that done for the device it draws on.
@@ -268,6 +311,7 @@ int mw2::Run(int argc, char** argv)
     }
     else
     {
+        online::StartBeside();   // nothing changes the working directory on this path
         crash::Step("image", "reading and decrypting the executable");
         if (!install::LoadImageFile(argv[1], launch.image, launch.xexHeader)) return 1;
         launch.gameRoot = (argc > 2) ? argv[2] : "mw2/game";
@@ -309,6 +353,7 @@ int mw2::Run(int argc, char** argv)
     }
     kernel::Initialise(launch.gameRoot, launch.xexHeader);
     launch.xexHeader.clear();
+    achievements::Start(launch.gameRoot);
     crash::Step("gpu", "bringing up the renderer");
     gpu::Initialise();
     // The device is known now, and nothing of the title has run: the launcher
@@ -322,6 +367,13 @@ int mw2::Run(int argc, char** argv)
         _exit(0);
     }
     vk::ShowWindow();
+    // A recorded command stream is played by the ring consumer, which ends
+    // the run when it is through: the title is not started (gpu/stream.h).
+    if (gpu::stream::ReplayFile())
+    {
+        LOGI("--------------------------------------------------");
+        for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+    }
     apu::xma::Initialise();
 
     // PPC grows down; leave a zeroed backchain at the top.
@@ -347,17 +399,31 @@ int mw2::Run(int argc, char** argv)
     if (!fn) { LOGE("no recompiled function at entry point %08X", entry); return 1; }
 
     LOGI("thread block (r13) at %08X", pcr);
+    // The relay server's start has run beside everything above. A network that
+    // answers is up by now, a PC's start-up being longer than its lookup and
+    // handshake, and what the title is then asked is what it always was. One
+    // that has not answered in the first second is waited for no longer when its
+    // name has not been found (a dead resolver), and for what is left of the
+    // handshake when it has (a distant network: at most 11 s, server.cpp's own
+    // limits); a start still out after that goes on beside the title, which starts
+    // offline, with Xbox LIVE left for the next start (online/service.h).
+    online::Settle();
     StartDeadline();
     StartArrivalDeadline();
+    away::Configure();
+    away::StartSchedule();
     crash::Step("guest", "start-up is done; the title's own code runs from here");
     LOGI("entering guest at %08X (stack %08X..%08X)", entry, stackBase, stackTop);
     LOGI("--------------------------------------------------");
     // Its own cores (MainThread) come later (PlaceMainThread): the threads
     // it starts in the meantime take its cores with them.
     platform::NoteMainThread();
+    title_pulse::Start();
     fn(ctx, guest::Base());
     LOGI("--------------------------------------------------");
     LOGI("guest returned, r3 = %08X", ctx.r3.u32);
+
+    online::Stop();
 
     gpu::Shutdown();
     ReportAll();

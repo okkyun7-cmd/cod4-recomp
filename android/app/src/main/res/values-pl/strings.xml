@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">Plik %1$s jest niekompletny: skopiuj go ponownie z konsoli.</string>
     <string name="dlc_check_other_game">%1$s jest do innej gry (%2$s), nie do tej.</string>
     <string name="dlc_check_other_kind">%1$s nie jest pakietem map ani aktualizacją tej gry.</string>
+    <string name="dlc_check_wrong_update">%1$s to aktualizacja tytułu %2$d, ale ta aplikacja potrzebuje aktualizacji tytułu %3$d (plik o nazwie %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s to aktualizacja tytułu. Ta gra żadnej nie potrzebuje: używa płyty taką, jaka jest, więc pomiń aktualizację.</string>
     <string name="dlc_check_not_a_package">%1$s nie jest pakietem z dysku twardego konsoli.</string>
     <string name="dlc_check_twice">%1$s występuje dwa razy; używana jest nowsza kopia.</string>
+    <string name="dlc_unusable">%1$s jest na liście, ale nie można go użyć: %2$s. Skopiuj go ponownie z konsoli.</string>
+    <string name="dlc_unusable_table">nie można odczytać jego tabeli plików</string>
+    <string name="dlc_unusable_file">%1$s kończy się poza końcem pakietu</string>
     <string name="aw_install_disc_needed">Płyta z grą jest gotowa. Teraz wybierz obraz drugiej płyty, czyli płyty instalacyjnej: gra potrzebuje też jej plików.</string>
     <string name="aw_game_disc_needed">Płyta instalacyjna jest gotowa. Teraz wybierz obraz płyty z grą.</string>
     <string name="install_failed">Instalacja nie została ukończona:\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">Poszczególne opcje ustawienia wstępnego: rozdzielczość, limit klatek, cienie od słońca, mnożnik renderowania, dynamiczna rozdzielczość i sterownik grafiki. Zmiana którejkolwiek z nich przełącza ustawienie wstępne na Własny.</string>
     <string name="section_advanced">Zaawansowana grafika</string>
     <string name="advanced_intro">Rozdzielczość, limit klatek i cienie od słońca możesz też zmienić w menu gry podczas rozgrywki. Zmiany działają od razu. Mnożnik renderowania, dynamiczna rozdzielczość i sterownik grafiki zaczną działać przy następnym uruchomieniu gry.</string>
+    <string name="advanced_intro_mali">Limit klatek i cienie od słońca możesz też zmienić w menu gry podczas rozgrywki. Zmiany działają od razu. Skala rozdzielczości (przy tym układzie określa rozmiar sceny 3D), mnożnik renderowania, dynamiczna rozdzielczość i sterownik grafiki zaczną działać przy następnym uruchomieniu gry.</string>
     <string name="advanced_back">Wróć do grafiki</string>
     <string name="resolution">Skala rozdzielczości: %1$d%%</string>
     <string name="resolution_hint">Część pikseli ekranu, w jakiej powstaje obraz. Ekran go potem powiększa. Ustaw 60–75% i uzyskasz obraz zbliżony do tego z konsoli.</string>
+    <string name="resolution_mali">Skala rozdzielczości (scena 3D): %1$d%%</string>
+    <string name="resolution_hint_mali">Przy tym układzie graficznym (Mali) ustawia to rozmiar sceny 3D, a nie całego obrazu: największą szerokość, w jakiej rysowana jest scena. Dopóki nie ruszysz suwaka, scena jest rysowana jak dawniej: w całości, a mniejsza tylko wtedy, gdy układ graficzny nie nadąża. Niższe wartości zaczynają od mniejszej sceny, aż do 35%. Menu i HUD pozostają ostre. Wymaga ponownego uruchomienia gry.</string>
     <string name="render_scale">Mnożnik renderowania: %1$dx</string>
     <string name="render_scale_hint">Renderuje wszystko w dwu- lub trzykrotnie większej szerokości i wysokości niż konsola, co daje ostrzejsze krawędzie, ale wymaga od układu graficznego dwa do czterech razy więcej pracy. Wymaga ponownego uruchomienia gry.</string>
     <string name="scene">Dynamiczna rozdzielczość: %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">Cienie rzucane przez słońce kosztują piątą część klatki lub więcej. Auto włącza je tam, gdzie pół minuty gry utrzymało liczbę klatek z zapasem; Wł. zostawia je kosztem niższej liczby klatek; Wył. nigdy ich nie rysuje.</string>
     <string name="small_gpu">Tryb małego układu graficznego: %1$s</string>
     <string name="small_gpu_hint">Dla telefonów i konsol przenośnych z małym układem graficznym. Gra rysuje mniejszy obraz, razem z menu i HUD-em, a ekran go powiększa: jest łagodniejszy i szybszy. Auto włącza go dla układu Mali z jednym lub dwoma rdzeniami. Działa od następnego uruchomienia gry.</string>
+    <string name="picture_shape">Proporcje obrazu: %1$s</string>
+    <string name="picture_shape_hint">16:9 to obraz konsoli. 4:3 to własny tryb 4:3 gry: menu, HUD i pole widzenia są ułożone dla ekranu 4:3, a obraz jest pokazany między czarnymi pasami po bokach (rozciągnięty do krawędzi, gdy włączone jest Wypełnij ekran). Działa od następnego uruchomienia gry.</string>
     <string name="depth_of_field">Głębia ostrości: %1$s</string>
     <string name="depth_of_field_hint">Rozmycie tego, co jest poza ostrością, na przykład tego, co jest tuż przy tobie, gdy celujesz przez przyrząd. Wył. je usuwa: milisekunda lub dwie czasu układu graficznego na klatkę tam, gdzie scena go używa, i ostrzejszy obraz.</string>
     <string name="menu_depth_of_field">Głębia ostrości</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">Obracanie telefonu obraca widok, dodatkowo do ruchów palca lub gałki kontrolera: na boki jak igła kompasu, w górę i w dół przez przechylanie górnej krawędzi. Podczas celowania – tylko dopóki trzymasz Celowanie.</string>
     <string name="gyro_sensitivity">Czułość żyroskopu: %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Żyroskop: odwróć patrzenie w lewo i w prawo</string>
+    <string name="invert_gyro_hint">Odwraca tylko lewo i prawo żyroskopu, oprócz dwóch przełączników powyżej (które działają razem na palec i żyroskop). Dla konsoli, której żyroskop obraca widok w poziomie w złą stronę: po obróceniu konsoli w prawo widok idzie w lewo, a góra i dół są poprawne, jak w Retroid Pocket Flip 2. Domyślnie wyłączone.</string>
     <string name="gyro_missing">To urządzenie nie ma żyroskopu, który aplikacja może odczytać.</string>
     <string name="edit_controls_where">Ekranowy pad edytujesz w grze: wstrzymaj ją i wybierz „Edytuj sterowanie”.</string>
     <string name="forget_install">Zapomnij zainstalowane pliki</string>
@@ -410,12 +422,18 @@
     <string name="menu">Menu</string>
     <string name="resume">Graj dalej</string>
     <string name="edit_controls">Edytuj sterowanie</string>
+    <string name="menu_button">Przycisk Menu</string>
+    <string name="menu_button_shown">Widoczny</string>
+    <string name="menu_button_hidden">Ukryty</string>
+    <string name="menu_button_hint">Wyłączenie ukrywa przycisk Menu w prawym górnym rogu gry. Menu otworzysz wtedy, naciskając razem ◀◀ i ▶ na ekranie, razem Select i Start na kontrolerze albo używając Wstecz.</string>
+    <string name="menu_hidden_notice">Menu ukryte. Aby je otworzyć, naciśnij razem ◀◀ i ▶ (na kontrolerze Select + Start) lub użyj Wstecz.</string>
     <string name="edit_controls_short">Edytuj</string>
     <string name="menu_graphics">Grafika</string>
     <string name="menu_gamepad">Fizyczne kontrolery</string>
     <string name="menu_bots">Boty w moich meczach</string>
     <string name="menu_bots_none">Brak</string>
     <string name="menu_resolution">Skala rozdzielczości</string>
+    <string name="menu_resolution_mali">Skala rozdzielczości (scena 3D)</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">Wyostrzanie</string>
     <string name="menu_fps_limit">Limit klatek</string>
@@ -469,6 +487,9 @@
     <string name="picture_wrong_title">Czy obraz jest nieprawidłowy?</string>
     <string name="picture_noise">Gra działa, ale od 20 sekund obraz wygląda jak szum.</string>
     <string name="picture_flat">Gra działa, ale od minuty ekran ma jeden kolor.</string>
+    <string name="title_stopped_title">Gra się zatrzymała</string>
+    <string name="title_stopped_message">Gra zatrzymała się podczas uruchamiania: od minuty ekran ma jeden kolor, a sama gra od %1$d s nie posuwa się dalej. To nie wina sterownika grafiki i inny sterownik nie pomoże.\n\nUruchom grę ponownie. Jeśli znów się zatrzyma, wyślij log.\n\nUdostępnij log wysyła to, czego potrzeba do zgłoszenia błędu.</string>
+    <string name="title_stopped_restart">Uruchom ponownie</string>
     <string name="picture_fine">Obraz jest w porządku</string>
     <string name="driver_share_label">Importuj jako sterownik grafiki</string>
     <string name="import_driver_link">Importuj z linku</string>
@@ -484,6 +505,7 @@
     <string name="driver_testing">Testowanie: %1$s\u2026</string>
     <string name="driver_test_passed">%1$s przeszedł test na tym telefonie i jest używany.</string>
     <string name="driver_test_failed">Ten sterownik nie przeszedł testu na tym telefonie i nie został wybrany:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Test tego sterownika nie zakończył się na tym telefonie, co nic nie mówi o sterowniku, i nie został on wybrany:\n\n%1$s\n\nPrzetestuj go ponownie albo użyj mimo to.</string>
     <string name="driver_use_anyway">Użyj mimo to</string>
     <string name="driver_status_good">Wyświetlił grę na tym telefonie</string>
     <string name="driver_status_ok">Przeszedł test na tym telefonie</string>
@@ -517,6 +539,12 @@
     <string name="stats_line">%1$.0f fps   %2$d MB tekstur   %3$d×%4$d</string>
     <string name="run_channel">Gra jest uruchomiona</string>
     <string name="run_working">Gra działa. Wyjście z aplikacji nie zamyka gry.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">Wstrzymano, gdy cię nie ma. Otwórz grę, aby kontynuować.</string>
+    <string name="run_kept_host">Twój mecz trwa dla pozostałych graczy, gdy cię nie ma. Zakończy się za %1$d min.</string>
+    <string name="run_kept_guest">Nadal jesteś w meczu, gdy cię nie ma. Opuścisz go za %1$d min.</string>
+    <string name="run_ended">Mecz zakończono: gdy cię nie ma, można go utrzymać tylko przez ograniczony czas. Otwórz grę, aby kontynuować.</string>
+    <string name="run_end_match">Zakończ mecz</string>
     <string name="edit_pick_one">Dotknij elementu sterowania, aby go chwycić. Przeciągnij, aby przesunąć, zsuń lub rozsuń palce, aby zmienić rozmiar.</string>
     <string name="edit_selected">%1$s — przeciągnij, aby przesunąć, zsuń palce, aby zmienić rozmiar</string>
     <string name="edit_selected_fixed">%1$s — przeciągnij, aby przesunąć</string>
@@ -560,6 +588,7 @@
     <string name="build_name_multiplayer">tryb wieloosobowy</string>
     <string name="build_name_update">tryb wieloosobowy z twoją aktualizacją tytułu</string>
     <string name="build_update_missing">Aktualizacji tytułu nie ma już w folderze DLC: dodaj ją ponownie w Dodaj DLC.</string>
+    <string name="build_update_hint">Ta aplikacja potrzebuje aktualizacji tytułu %1$d (plik o nazwie %2$s). Jeśli to ją dodałeś, skopiuj ją z konsoli jeszcze raz: uszkodzony lub ucięty plik kończy się tak samo.</string>
     <string name="build_step_prepare">Rozpakowywanie narzędzi: %1$d z %2$d plików</string>
     <string name="build_step_toolchain">Pobieranie pakietu narzędzi kompilacji: %1$d z %2$d MB</string>
     <string name="build_step_recompile">Rekompilacja: %1$s</string>
@@ -642,6 +671,8 @@
     <string name="setup_disc_incomplete">To jest %1$s, ale brakuje w nim części płyty (trybu wieloosobowego). Wybierz kompletny plik .iso swojej płyty.</string>
     <string name="setup_disc_version">To jest %1$s, ale jego plik wykonywalny ma wersję %2$s, a ta aplikacja obsługuje wersję %3$s (inny region, inne wydanie lub inne tłoczenie płyty). Wybierz obraz obsługiwanej płyty.</string>
     <string name="setup_disc_version_found">To jest %1$s, ale jego plik wykonywalny ma wersję %2$s, której ta aplikacja nie obsługuje (inny region, inne wydanie lub inne tłoczenie płyty).</string>
+    <string name="setup_disc_version_newer">To jest %1$s, ale jego plik wykonywalny ma wersję %2$s, czyli nowszą kompilację niż wersja %3$s obsługiwana przez tę aplikację. To późniejsze tłoczenie lub wznowienie płyty albo obraz, w którym aktualizacja tytułu jest już wbudowana. Aplikacja obsługuje tylko wydanie %4$s, dla którego powstała, w postaci z tłoczenia. Wybierz obraz tej płyty.</string>
+    <string name="setup_disc_version_older">To jest %1$s, ale jego plik wykonywalny ma wersję %2$s, czyli starszą kompilację niż wersja %3$s obsługiwana przez tę aplikację (wczesne tłoczenie). Aplikacja obsługuje tylko wydanie %4$s, dla którego powstała. Wybierz obraz tej płyty.</string>
     <string name="setup_disc_altered">To jest %1$s, ale %2$s na nim nie jest plikiem z płyty: plik został zmieniony lub uszkodzony przy tworzeniu obrazu. Utwórz plik .iso z płyty jeszcze raz.</string>
     <string name="setup_disc_permission">Android nie pozwala już tej aplikacji czytać %1$s: uprawnienie do odczytu zostało cofnięte. Wybierz plik .iso ponownie.</string>
     <string name="setup_disc_unreadable">Nie udało się odczytać %1$s do końca (%2$s). Plik może być uszkodzony albo karta lub dysk, na którym leży, zawiódł. Wybierz go ponownie lub najpierw skopiuj do własnej pamięci telefonu.</string>
@@ -662,10 +693,12 @@
     <string name="disc_check_hashing">Porównywanie twojego pliku .iso z obsługiwaną płytą: %1$d%%</string>
     <string name="disc_check_same">Twój plik .iso jest identyczny z obsługiwaną płytą (sprawdzono SHA-256).</string>
     <string name="disc_check_differs">Twój plik .iso ma rozmiar obsługiwanej płyty, ale inną zawartość (SHA-256): może być uszkodzony albo być obrazem innego tłoczenia płyty. Jeśli gra zatrzyma się z błędem odczytu płyty, utwórz plik .iso ponownie z własnej płyty.</string>
+    <string name="wrong_disc_lead">To nie jest obsługiwana płyta (%1$s). Użyj swojej kopii tego wydania.</string>
+    <string name="wrong_disc_checking">Konfiguracja wciąż porównuje Twój plik .iso z obsługiwaną płytą (%1$s), więc nie może jeszcze powiedzieć, czy to jest przyczyna.</string>
     <string name="setup_build_heading">Zbuduj grę</string>
     <string name="setup_build_heading_update">Zbuduj grę ponownie</string>
-    <string name="setup_build_sentence">Aplikacja buduje teraz %1$s z twojej płyty, tutaj na tym urządzeniu. Zawiera kampanię i tryb wieloosobowy. Zwykle trwa to od 3 do 15 minut. Jeśli Android zapyta o powiadomienia, zezwól na nie: pokazują postęp budowania.</string>
-    <string name="setup_build_sentence_tools">Aplikacja buduje teraz %1$s z twojej płyty, tutaj na tym urządzeniu. Zawiera kampanię i tryb wieloosobowy. Zwykle trwa to od 3 do 15 minut.\n\nZa pierwszym razem aplikacja pobiera narzędzia do budowania (ok. 45 MB), a Android zada trzy pytania. Powiadomienia: dotknij Zezwól. Instalowanie nieznanych aplikacji: dotknij Ustawienia, włącz Zezwalaj z tego źródła i wróć tutaj. Zainstalować tę aplikację: dotknij Zainstaluj.</string>
+    <string name="setup_build_sentence">Aplikacja buduje teraz %1$s z twojej płyty, tutaj na tym urządzeniu. Zawiera kampanię i tryb wieloosobowy. Na nowszym telefonie trwa to zwykle od 3 do 15 minut, a na wolniejszym, jak Skyth K56, od 10 do 41. Jeśli Android zapyta o powiadomienia, zezwól na nie: pokazują postęp budowania.</string>
+    <string name="setup_build_sentence_tools">Aplikacja buduje teraz %1$s z twojej płyty, tutaj na tym urządzeniu. Zawiera kampanię i tryb wieloosobowy. Na nowszym telefonie trwa to zwykle od 3 do 15 minut, a na wolniejszym, jak Skyth K56, od 10 do 41.\n\nZa pierwszym razem aplikacja pobiera narzędzia do budowania (ok. 45 MB), a Android zada trzy pytania. Powiadomienia: dotknij Zezwól. Instalowanie nieznanych aplikacji: dotknij Ustawienia, włącz Zezwalaj z tego źródła i wróć tutaj. Zainstalować tę aplikację: dotknij Zainstaluj.</string>
     <string name="setup_build_sentence_update">Ta aktualizacja aplikacji wymaga ponownego zbudowania %1$s z twojej płyty. Zajmie to kilka minut. Twoje zapisy i ustawienia zostaną zachowane.</string>
     <string name="setup_build_begin">ZBUDUJ GRĘ</string>
     <string name="setup_build_running">Budowanie %1$s z twojej płyty: kampania i tryb wieloosobowy.</string>
@@ -687,6 +720,13 @@
     <string name="setup_build_download">Nie udało się pobrać narzędzi do budowania. Sprawdź połączenie z internetem, potem dotknij Ponów.</string>
     <string name="setup_build_tools_refused">Narzędzia do budowania nie zostały zainstalowane. Stuknij Ponów. Gdy Android poprosi, stuknij Ustawienia i włącz Zezwalaj z tego źródła, jeśli tego wymaga, wróć tutaj i stuknij Zainstaluj.</string>
     <string name="setup_retry">PONÓW</string>
+    <string name="tools_stuck_title">Narzędzia do budowania nie są zainstalowane</string>
+    <string name="tools_stuck_failed">Android nie zainstalował narzędzi do budowania (%1$s). Na niektórych telefonach pytanie o instalację nigdy się nie pojawia albo nie da się na nie odpowiedzieć. Z płytą i plikami wszystko jest w porządku.</string>
+    <string name="tools_stuck_unanswered">Pytanie Androida o instalację narzędzi do budowania czeka już jakiś czas na twoją odpowiedź. Na niektórych telefonach nigdy się nie pojawia albo nie da się na nie odpowiedzieć. Z płytą i plikami wszystko jest w porządku.</string>
+    <string name="tools_try_again">PONÓW</string>
+    <string name="tools_open_install_settings">Otwórz ustawienia instalacji</string>
+    <string name="tools_install_by_hand">Zainstaluj ręcznie</string>
+    <string name="tools_by_hand_steps">1. Dotknij Zainstaluj ręcznie: przeglądarka pobierze recomp-toolchain.apk.\n2. Otwórz pobrany plik i dotknij Zainstaluj, potem wróć tutaj: budowanie ruszy dalej samo.</string>
     <string name="setup_share_log">Udostępnij log</string>
     <string name="build_notice_title">Budowanie gry</string>
     <string name="build_done_notice">Gra jest zbudowana. Stuknij, aby grać.</string>
@@ -748,7 +788,8 @@
     <string name="hud_lan">Gracze wykryci w sieci lokalnej: %1$d</string>
     <string name="console_title">Polecenie konsoli</string>
     <string name="console_run">Wykonaj</string>
-    <string name="console_hint">np. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">np. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">np. cg_fov 85…</string>
     <string name="console_fov_wide">Szeroki widok (85°)</string>
     <string name="console_fov_default">Domyślny widok (65°)</string>
     <string name="console_show_fps">Pokaż FPS</string>
@@ -775,4 +816,16 @@
     <string name="driver_rescue_keep">Zostaw mój</string>
     <string name="status_disc_not_set">%1$s działa z pliku .iso, a żaden nie jest ustawiony: folder gry ma tylko pliki wykonywalne, a pliku .iso nie znaleziono ani w dawnym miejscu, ani w Download. Wybierz go ponownie; zapisy gry zostaną.</string>
     <string name="choose_disc_image">Wybierz plik .iso</string>
+    <string name="notice_preparing_graphics">Przygotowywanie grafiki dla tego poziomu (tylko przy pierwszej wizycie)…</string>
+    <string name="driver_gate_title">Sterownik grafiki tego telefonu nie może jeszcze uruchomić gry</string>
+    <string name="driver_gate_message">Aplikacja narysowała mały obraz testowy za pomocą sterownika grafiki tego telefonu, ale wynik był błędny (%1$s).\n\nGra najprawdopodobniej pokaże czarny ekran albo tylko część obrazu. To wina sterownika układu graficznego telefonu, a nie twoich działań (%2$s).\n\nStuknij Udostępnij log i wyślij go nam, aby można było sprawić, że gra zadziała na tym układzie. Nadal możesz spróbować uruchomić grę tak, jak jest.</string>
+    <string name="driver_gate_try">Spróbuj mimo to</string>
+    <string name="driver_checking">Sprawdzanie sterownika grafiki tego telefonu…</string>
+    <string name="graphics_check_title">Ten telefon nie uruchomi gry</string>
+    <string name="graphics_check_message">Żadne ustawienie ani inny sterownik grafiki nie doda tego, czego tu potrzebuje renderer gry. Gry wymagają Snapdragona 865 lub lepszego albo Mali-G57 lub nowszego.\n\nUkład graficzny: %1$s\nSterownik: %2$s\nBrakuje: %3$s\n\nJeśli uważasz, że to błąd, dotknij Kontynuuj mimo to.</string>
+    <string name="graphics_check_continue">Kontynuuj mimo to</string>
+    <string name="device_lost_message">Sterownik %1$s utracił układ graficzny.\nWybierz inny sterownik albo wbudowany sterownik telefonu: Pomoc i ustawienia › Sterownik grafiki.\n\nGra została zamknięta, ponieważ sterownik zresetował układ, gdy gra rysowała, a nic, co zostało do niego wysłane później, nie mogło się zakończyć. To nie jest wbudowany sterownik telefonu; inny może zachowywać się inaczej.</string>
+    <string name="device_lost_message_own">Gra została zamknięta, ponieważ sterownik grafiki utracił układ graficzny: sterownik zresetował układ, gdy gra rysowała, a nic, co zostało do niego wysłane później, nie mogło się zakończyć.\n\nUżywany był wbudowany sterownik telefonu.</string>
+    <string name="driver_status_lost">Utracił układ graficzny w grze na tym telefonie</string>
+    <string name="driver_status_lost_times">Utracił układ graficzny w grze na tym telefonie (×%1$d)</string>
 </resources>

@@ -126,7 +126,26 @@ object NativeBridge {
 
     external fun nativeSurfaceChanged(surface: Any?, width: Int, height: Int, refreshHz: Float)
     external fun nativeSurfaceDestroyed()
-    external fun nativeSetPaused(paused: Boolean)
+
+    /**
+     * The game is away ([paused]) or back. [hidden]: nobody can see the screen
+     * (another app in front, the screen off or dozing), as against the app
+     * having paused the game under the player's eyes (the controls' editor):
+     * only that starts the time the other players of a match are kept for
+     * (runtime/away_policy.h). What counts as hidden is [Visibility].
+     */
+    external fun nativeSetPaused(paused: Boolean, hidden: Boolean)
+
+    /**
+     * Where the game stands while it is away, into [out], three numbers
+     * (AwayNotice.kt): 0 playing, 1 held, 2 kept for the other players, 3
+     * left their match; then 0 nobody, 1 this copy hosts, 2 it is in another's
+     * match; then the seconds left of the time the others are kept, or -1.
+     */
+    external fun nativeAway(out: IntArray)
+
+    /** The notification's End match: the others are kept no longer, the game leaves their match. */
+    external fun nativeLeaveMatch()
     external fun nativeTrimMemory(level: Int)
 
     /** Give back what a trim took away, once the run is in front again. */
@@ -204,17 +223,19 @@ object NativeBridge {
 
     /**
      * The driver self-test, on the driver selected, in the process started
-     * for it (DriverSelfTest.kt): "" when the test frame came out right, or
+     * for it (DriverSelfTest.kt): "" when the test frame came out right and a
+     * swapchain could be made on [surface] (null: that is not tried), or
      * what went wrong. Every step is written to the file at [report].
      */
-    external fun nativeDriverSelfTest(report: String): String
+    external fun nativeDriverSelfTest(report: String, surface: android.view.Surface?): String
 
     /**
      * The runtime's last look at a frame of the run (FrameWatch.kt), into
-     * [out], seven numbers: how many frames have been looked at, 1 for one
+     * [out], eight numbers: how many frames have been looked at, 1 for one
      * colour, per thousand the samples unlike all their neighbours, those of
      * the ground's colour and those unlike their neighbours as they were at
-     * the look before, the brightness, the frame's draws.
+     * the look before, the brightness, the frame's draws, and the seconds
+     * since the title last asked for a controller or read a file.
      */
     external fun nativePictureProbe(out: IntArray)
 
@@ -298,6 +319,13 @@ object NativeBridge {
     /** Feeds a console command into IW4 Cbuf_AddText queue (god, give all, map, etc.) */
     external fun nativeRunConsoleCommand(command: String)
 
+    /**
+     * The achievement popup's picture (AchievementToast.compose, pixels as
+     * AchievementToast.pixels gives them), which the runtime lays over the
+     * game for a few seconds, one at a time. Any thread.
+     */
+    external fun nativeShowToast(pixels: IntArray, width: Int, height: Int)
+
     // ---- the button bits the guest expects ----------------------------------
     // XINPUT_GAMEPAD_*, as runtime/kernel/input.cpp reads them.
     const val UP = 0x0001
@@ -336,6 +364,13 @@ interface NativeListener {
 
     /** A sentence the player is to read during the run: a mode that cannot go online. */
     fun onNotice(text: String)
+
+    /**
+     * The title earned achievement [id] (runtime/achievements.cpp): the app
+     * draws its popup and plays its chime. [name] is the game's own, the
+     * run's language's, for when the app has not the achievement's texts.
+     */
+    fun onAchievement(id: Int, name: String, gamerscore: Int)
 
     /**
      * The title asked for its other executable, by its name on the disc, with

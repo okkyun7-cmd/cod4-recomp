@@ -29,6 +29,7 @@
 #include "android.h"
 #include "../log.h"
 #include "../mouse_look.h"
+#include "../tap_latch.h"
 #include "../title.h"
 
 #include <algorithm>
@@ -47,8 +48,31 @@ namespace
     {
         std::mutex lock;
         android::input::Pad pad;
+        tap_latch::Latch latch;     // the buttons and triggers of `pad`, and the taps between two reads
         bool connected = false;
     };
+
+    // A new state from the source's own thread: kept as it is for the sticks,
+    // and through the latch for the buttons and the triggers (tap_latch.h).
+    // The caller holds the source's lock.
+    void Store(Source& source, const android::input::Pad& pad, bool remember = true)
+    {
+        source.pad = pad;
+        source.latch.Write({ pad.buttons, pad.leftTrigger, pad.rightTrigger }, remember);
+    }
+
+    // What the title is handed from a source at this read: its state, and the
+    // buttons and triggers that were pressed and let go since the read before.
+    // The caller holds the source's lock.
+    android::input::Pad Take(Source& source, Clock::time_point now)
+    {
+        android::input::Pad pad = source.pad;
+        const tap_latch::State state = source.latch.Read(now);
+        pad.buttons = state.buttons;
+        pad.leftTrigger = state.leftTrigger;
+        pad.rightTrigger = state.rightTrigger;
+        return pad;
+    }
 
     Source g_touch;                     // the on-screen controls
     Source g_hardware[4];               // physical pads, as the app numbers them
@@ -146,6 +170,25 @@ namespace
         g_stick.reading = true;
         g_stick.read = now;
         g_stick.turning = false;
+#ifdef T_AIM_TURN_OWED
+        // A scene that holds the view to what it steers has the stick for
+        // what it took back of the finger's turns, until it has turned by
+        // them itself (mouse_look.h), and none for the finger's speed.
+        float owedX, owedY;
+        if (angleToo && mouse_look::OwedStick(owedX, owedY))
+        {
+            g_stick.right = g_stick.down = 0;
+            const float asked = std::hypot(owedX, owedY);
+            if (asked == 0.0f) return;
+            const float stick =
+                (kDeadZone + (1.0f - kDeadZone - kDeadZoneTop) * std::min(asked, 1.0f)) * 32767.0f / asked;
+            g_stick.x = int16_t(std::lround(owedX * stick));
+            g_stick.y = int16_t(std::lround(owedY * stick));
+            g_stick.turning = true;
+            merge();
+            return;
+        }
+#endif
         if (g_stick.right == 0.0f && g_stick.down == 0.0f) return;
 
         // The stick these degrees ask for, as a part of what a full one
@@ -195,7 +238,7 @@ namespace android::input::detail
 void android::input::SetTouchPad(const Pad& pad)
 {
     std::lock_guard lock(g_touch.lock);
-    g_touch.pad = pad;
+    Store(g_touch, pad);
     g_touch.connected = true;
 }
 
@@ -241,7 +284,9 @@ void android::input::SetHardwarePad(uint32_t user, const Pad& pad)
 {
     if (user >= 4) return;
     std::lock_guard lock(g_hardware[user].lock);
-    g_hardware[user].pad = pad;
+    // A pad switched off is not read: what it is pressed with meanwhile is not
+    // a tap to be found when it is switched on again.
+    Store(g_hardware[user], pad, HardwarePadEnabled());
     g_hardware[user].connected = true;
 }
 
@@ -250,7 +295,11 @@ void android::input::SetHardwarePadConnected(uint32_t user, bool connected)
     if (user >= 4) return;
     std::lock_guard lock(g_hardware[user].lock);
     g_hardware[user].connected = connected;
-    if (!connected) g_hardware[user].pad = Pad{};
+    if (!connected)
+    {
+        g_hardware[user].pad = Pad{};
+        g_hardware[user].latch.Clear();
+    }
     LOGI("input: physical pad %u %s", user, connected ? "connected" : "gone");
 }
 
@@ -275,19 +324,24 @@ bool android::input::Poll(uint32_t user, Pad& out)
     out = Pad{};
     if (user >= 4) return false;
 
+    // Each source answers with the buttons and triggers pressed and let go
+    // since its last read as well as the ones that are down (tap_latch.h): a
+    // tap shorter than the title's frame is a press all the same.
+    const auto now = Clock::now();
     bool any = false;
     if (user == 0)
     {
         std::lock_guard lock(g_touch.lock);
-        if (g_touch.connected) { out = g_touch.pad; any = true; }
+        if (g_touch.connected) { out = Take(g_touch, now); any = true; }
     }
     if (HardwarePadEnabled())
     {
         std::lock_guard lock(g_hardware[user].lock);
         if (g_hardware[user].connected)
         {
-            if (any) Merge(out, g_hardware[user].pad);
-            else     out = g_hardware[user].pad;
+            const Pad pad = Take(g_hardware[user], now);
+            if (any) Merge(out, pad);
+            else     out = pad;
             any = true;
         }
     }
@@ -313,6 +367,15 @@ bool android::input::Poll(uint32_t user, Pad& out)
                 LOGI("trigger: lt %d rt %d at %.2f ms", nowLeft ? 1 : 0, nowRight ? 1 : 0,
                      std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count());
             }
+            // The buttons, when one goes down or comes up: what a scene makes of a press is the scene's
+            // (a level may have taken the weapons away), and this says the title was handed it.
+            static uint16_t buttons = 0;
+            if (out.buttons != buttons)
+            {
+                buttons = out.buttons;
+                LOGI("buttons: %04X at %.2f ms", unsigned(buttons),
+                     std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count());
+            }
             // The left stick and its click (sprint), when the click changes or the stick moves by an eighth:
             // tools/move_stick.py.
             static int lastX = 0, lastY = 0;
@@ -328,6 +391,19 @@ bool android::input::Poll(uint32_t user, Pad& out)
             }
         }
         UpdateLook(out);
+        if (trace)
+        {
+            // The right stick the title is handed, a finger's turn on it included, when it moves by an
+            // eighth: what a scene that is steered by the stick and not by the view takes.
+            static int lastX = 0, lastY = 0;
+            if (std::abs(int(out.rightX) - lastX) >= 4096 || std::abs(int(out.rightY) - lastY) >= 4096)
+            {
+                lastX = out.rightX;
+                lastY = out.rightY;
+                LOGI("stick: rx %d ry %d at %.2f ms", int(out.rightX), int(out.rightY),
+                     std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count());
+            }
+        }
         any = true;
     }
     return any;

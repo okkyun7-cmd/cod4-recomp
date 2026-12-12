@@ -11,6 +11,7 @@ bool vk::renderer::CompiledShaders(std::string&, std::string&) { return true; }
 void vk::renderer::Shutdown() {}
 bool vk::renderer::Ready() { return false; }
 void vk::renderer::Draw(const gpu::RegisterFile&, const DrawCall&) {}
+void vk::renderer::Foresee(const gpu::RegisterFile&, const DrawCall&) {}
 void vk::renderer::Resolve(const gpu::RegisterFile&) {}
 void vk::renderer::Swap(uint32_t, void (*)(uint32_t, uint64_t)) {}
 void vk::renderer::BeginOcclusionQuery() {}
@@ -28,14 +29,18 @@ void vk::renderer::PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& long
     asked = built = 0;
     longestBuildingMs = 0;
 }
+void vk::renderer::StoodForPipelines(uint64_t& microseconds, uint64_t& times) { microseconds = times = 0; }
 #else
 
 #include "renderer_state.h"
 #include "shader_build.h"
+#include "bind_state.h"
+#include "miss_budget.h"
 #include "shader_marker.h"
 #include "display_table.h"
 #include "gpu_time.h"
 #include "texture_cache.h"
+#include "known_pipelines.h"
 #include "sharpen.h"
 #include "../memory_watch.h"
 #include "../../guest_memory.h"
@@ -44,6 +49,10 @@ void vk::renderer::PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& long
 #include "../../log.h"
 #include "../../report.h"
 #include "../../render_size.h"
+#include "../../title.h"
+#ifdef MW2_ANDROID
+#include "../../android/android.h"
+#endif
 
 #include <algorithm>
 
@@ -59,6 +68,22 @@ namespace
         bool checked = false, current = true;
         std::string gameFolder, why, device;
     } g_compiled;
+}
+
+namespace
+{
+    // A Mali of one or two shader cores by the kernel's count: the class of
+    // device the lists of known pipelines were made and measured on (the
+    // K56, known_pipelines.h).
+    bool SmallMali()
+    {
+#ifdef MW2_ANDROID
+        const uint32_t cores = android::perf::MaliCores();
+        return cores == 1 || cores == 2;
+#else
+        return false;
+#endif
+    }
 }
 
 void vk::renderer::CheckCompiledShaders(const std::string& gameFolder)
@@ -169,6 +194,22 @@ static void RollbackInitialise()
     g.queue = VK_NULL_HANDLE;
 }
 
+namespace
+{
+    // A lost device ends the run, the way closing the window does. On a phone
+    // the process is gone a moment later and the app finds the launcher in
+    // front with nothing said, so the run first leaves word of it that the
+    // launcher can read (android::driver::NoteDeviceLost).
+    void EndRunOnLostDevice(const char* why)
+    {
+#ifdef MW2_ANDROID
+        android::driver::NoteDeviceLost(vk::pipeline::DeviceName(),
+                                        vk::pipeline::DriverName() + " " + vk::pipeline::DriverVersion());
+#endif
+        crash::RequestExit(why);
+    }
+}
+
 bool vk::renderer::Initialise()
 {
     if (g.ready) return true;
@@ -219,7 +260,7 @@ bool vk::renderer::Initialise()
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES };
         VkPhysicalDeviceProperties2 properties2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
         properties2.pNext = &resolve;
-        const bool modern = properties.apiVersion >= VK_API_VERSION_1_2;
+        const bool modern = vk::pipeline::ApiVersion() >= VK_API_VERSION_1_2;
         if (modern || vk::pipeline::DeviceHasExtension(g.physical, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))
             vkGetPhysicalDeviceProperties2(g.physical, &properties2);
         const bool depthResolve =
@@ -229,11 +270,54 @@ bool vk::renderer::Initialise()
         g.stencilUnresolved = depthResolve && (resolve.independentResolveNone || resolve.independentResolve);
         {
             constexpr uint32_t kArm = 0x13B5;
+#if defined(COD4_TITLE) && !defined(COD4_TITLE_MP)
+            g.smallMaliFrame = properties.vendorID == kArm && SmallMali() &&
+                               !vk::pipeline::LegacyMode() && render::Frame() == render::kSmallFrame;
+            const char* const framePass = env::Text("MW2_MALI_FRAME_PASS");
+            g.maliFramePitch = g.smallMaliFrame && (!framePass || env::Flag("MW2_MALI_FRAME_PASS"))
+                ? render::kSmallFrame.width : 0;
+            if (g.maliFramePitch)
+                LOGI("renderer: CoD4's small Mali frame draws without unused depth/stencil (%s)",
+                     framePass ? "MW2_MALI_FRAME_PASS" : "default");
+#endif
             const char* const asked = env::Text("MW2_TIGHT_PASSES");
             g.tightPasses = asked ? env::Flag("MW2_TIGHT_PASSES") : properties.vendorID == kArm;
             if (g.tightPasses)
                 LOGI("renderer: a pass loads and stores the part of its targets the draws reach (%s)",
                      asked ? "MW2_TIGHT_PASSES" : "a Mali");
+            // How much of a frame may be skipped for a pipeline still
+            // compiling before the next draw waits for its own (miss_budget.h):
+            // a tenth on a Mali, which builds a first visit's pipelines one at
+            // a time, and elsewhere nothing, as it was.
+            {
+                const char* const share = env::Text("MW2_MISS_SHARE_PCT");
+                g.missShare = vk::miss_budget::Share(properties.vendorID,
+                                                     share ? int64_t(env::Number("MW2_MISS_SHARE_PCT")) : -1);
+                const char* const ui = env::Text("MW2_MISS_UI_WAIT");
+                g.missUiWaits = ui ? env::Flag("MW2_MISS_UI_WAIT") : true;
+                if (g.missShare && AsyncPipelines())
+                    LOGI("renderer: a frame skips at most %u%% of its draws for pipelines still compiling, and "
+                         "stands still for the next (%s)", g.missShare, share ? "MW2_MISS_SHARE_PCT" : "a Mali");
+                // And where it is on (a Mali's first visit, parallel_pipelines.h;
+                // MW2_MISS_LOOKAHEAD=1 or 0 says otherwise, on any chip), a
+                // draw that misses its pipeline has the command stream read on
+                // from it for the pipelines the draws after it will ask for
+                // (State::lookAhead): the frame's are with the workers at
+                // once, in the order it comes to them, and built side by side
+                // where the driver is given several creations
+                // (MW2_ONE_PIPELINE_CREATION=0 with MW2_COMPILE_THREADS).
+                const char* const ahead = env::Text("MW2_MISS_LOOKAHEAD");
+                g.lookAhead = AsyncPipelines() && (ahead ? env::Flag("MW2_MISS_LOOKAHEAD") : vk::pipeline::ParallelBuild());
+                // With several creations at once the consumer builds too
+                // while it stands still (State::missHelp).
+                const char* const help = env::Text("MW2_MISS_HELP");
+                g.missHelp = g.lookAhead && !vk::pipeline::OneCreation() && (!help || env::Flag("MW2_MISS_HELP"));
+                if (g.lookAhead)
+                    LOGI("renderer: a draw whose pipeline is not built has the command stream read on for the "
+                         "pipelines the draws after it will ask for (%s)%s", ahead ? "MW2_MISS_LOOKAHEAD" : "a Mali's first visit",
+                         g.missHelp ? "; the renderer's thread builds one of them itself while it stands still for"
+                                      " another" : "");
+            }
             // Off unless asked, a Mali included: on the K56 it left Call of
             // Duty 4's The Bog black behind the grass along the horizon,
             // where the sky and the far town show without it.
@@ -241,6 +325,30 @@ bool vk::renderer::Initialise()
             if (g.untestedPrograms)
                 LOGI("renderer: a draw with the alpha test off uses its pixel program built without the test"
                      " (MW2_UNTESTED_PROGRAMS)");
+            // The pipelines the title's levels are known to be drawn with are
+            // compiled as its loader hands over their programs
+            // (known_pipelines.h, State::knownPipelines). Unset: on the
+            // classes of device the lists were measured on -- a Mali of one or
+            // two shader cores, where a first visit compiles its pipelines for
+            // a tenth to a third of a second each, and an Adreno under Turnip,
+            // which builds whole pipelines -- and every other device compiles
+            // each at its first draw, as before. MW2_KNOWN_PIPELINES=1 or 0
+            // says otherwise, and StartKnown has the rest of what a list needs.
+            // The list's entries drawn only with the sun's shadows on are
+            // asked for where the shadows may come on (vk::known::ShadowEntries).
+            {
+                const char* const known = env::Text("MW2_KNOWN_PIPELINES");
+                g.knownPipelines = AsyncPipelines() && (known ? env::Flag("MW2_KNOWN_PIPELINES")
+                                                              : vk::known::OnByDefault(properties.vendorID == kArm, SmallMali(),
+                                                                                       vk::pipeline::Turnip(),
+                                                                                       vk::known::ThisTitle()));
+                const int shadows = env::Text("MW2_SHADOWS") ? (env::Flag("MW2_SHADOWS") ? 1 : 0) : -1;
+                g.knownShadows = vk::known::ShadowEntries(shadows, SmallMali());
+            }
+            g.paramGen = !env::Flag("MW2_NO_PARAM_GEN");
+            if (!g.paramGen)
+                LOGI("renderer: no pixel program is given the generated parameter (MW2_NO_PARAM_GEN): a program"
+                     " that reads the pixel's position finds nought, as before there was one");
             const char* const stays = env::Text("MW2_DEPTH_ONLY_STAYS");
             g.depthOnlyStays = stays ? env::Flag("MW2_DEPTH_ONLY_STAYS") : properties.vendorID == kArm;
             if (g.depthOnlyStays)
@@ -254,12 +362,45 @@ bool vk::renderer::Initialise()
                 LOGI("renderer: barriers name the fragment stage alone for what shaders sample, until a vertex"
                      " program samples a texture (%s)", reads ? "MW2_FRAGMENT_READS" : "a Mali");
             }
+            // A tiler's default: on an Adreno 650 (Retroid Pocket Flip 2) the
+            // copy and the compute pass were 1.37 of 8.22 ms of the chip a
+            // frame, and with the one instance The Bog ran 158.4 frames a
+            // second uncapped against 142.5; the picture is the same
+            // (docs/rendering.md, "Gamma": the display colour table).
+            constexpr uint32_t kQualcomm = 0x5143;
             const char* const drawn = env::Text("MW2_FRAME_DRAWN");
-            g.frameDrawn = drawn ? env::Flag("MW2_FRAME_DRAWN") : properties.vendorID == kArm;
+            g.frameDrawn = drawn ? env::Flag("MW2_FRAME_DRAWN")
+                                 : properties.vendorID == kArm || properties.vendorID == kQualcomm;
             if (g.frameDrawn) vk::display::WillDraw();
             if (g.frameDrawn)
                 LOGI("renderer: the frame is drawn through the display's colour table into the image the window"
-                     " is shown (%s)", drawn ? "MW2_FRAME_DRAWN" : "a Mali");
+                     " is shown (%s)", drawn ? "MW2_FRAME_DRAWN" : properties.vendorID == kArm ? "a Mali" : "an Adreno");
+            // A draw's vertex index offset, where the title draws by it
+            // (T_INDEX_OFFSET, title.h): said either way, so that a run's log
+            // has which draw path it took.
+            const char* const offset = env::Text("MW2_INDEX_OFFSET");
+            g.indexOffset = offset ? env::Flag("MW2_INDEX_OFFSET") : T_INDEX_OFFSET != 0;
+            LOGI("renderer: a draw's vertex index offset is %s (%s)",
+                 g.indexOffset ? "added to its vertices"
+                               : "not applied: a draw under one is drawn from its buffer's first vertices, as the"
+                                 " published build drew it",
+                 offset ? "MW2_INDEX_OFFSET" : "this title's T_INDEX_OFFSET");
+            // A Mali's alone: the switch turns it off there and on nowhere (bind_state.h).
+            g.stateAfterBind = vk::bind_state::SetAgain(
+                properties.vendorID, env::Text("MW2_STATE_AFTER_BIND") && !env::Flag("MW2_STATE_AFTER_BIND"));
+            if (g.stateAfterBind)
+                LOGI("renderer: a draw that binds another pipeline sets the depth and stencil tests, culling and the"
+                     " depth bias again (a Mali; MW2_STATE_AFTER_BIND=0 leaves them)");
+            // And no hardware draw is made without the tests sent since the
+            // draw before it (bind_state.h, "Every hardware draw").
+            dispatch.stateAtDraws = vk::bind_state::AtDraws(
+                g.stateAfterBind, uint32_t(std::min<uint64_t>(env::Number("MW2_STATE_AT_DRAWS", 1), 3)));
+            if (dispatch.stateAtDraws)
+                LOGI("renderer: a hardware draw that sets no depth or stencil tests of its own is sent the last ones"
+                     " again%s (a Mali; MW2_STATE_AT_DRAWS=0 leaves it without)",
+                     dispatch.stateAtDraws == 2 ? ", with the culling, the depth bias and the stencil"
+                     : dispatch.stateAtDraws == 3 ? ", after its pipeline, with the culling, the depth bias and the stencil"
+                     : "");
         }
         if (g.msaa)
             LOGI("renderer: multisampling on: the device draws at%s%s%s%s, the title's 2x and 4x"
@@ -508,39 +649,39 @@ bool vk::renderer::Initialise()
         LOGI("renderer: MW2_NO_MERGE: every draw is a hardware draw of its own");
 
     // Before any command is recorded: the recorder thread only reads these.
-    // On Vulkan 1.3 core devices (Mali, Tensor, etc.), the commands may be exported
-    // without the KHR / EXT suffix. Check both.
-    const auto command = [](const char* name, const char* fallback = nullptr) {
-        PFN_vkVoidFunction ptr = vkGetDeviceProcAddr(g.device, name);
-        if (!ptr && fallback)
-            ptr = vkGetDeviceProcAddr(g.device, fallback);
-        return ptr;
+    // By the names the device was created for (device_commands.h): the
+    // extension's where it was made with it, Vulkan 1.3's own where it works
+    // at 1.3. The driver self-test asks the same question of the same list
+    // (selftest.cpp), so a device it passes is one this accepts.
+    const auto lookup = [](const char* name) {
+        return reinterpret_cast<vk::device_commands::Function>(vkGetDeviceProcAddr(g.device, name));
     };
-    dispatch.beginRendering = PFN_vkCmdBeginRenderingKHR(command("vkCmdBeginRenderingKHR", "vkCmdBeginRendering"));
-    dispatch.endRendering = PFN_vkCmdEndRenderingKHR(command("vkCmdEndRenderingKHR", "vkCmdEndRendering"));
-    dispatch.setCullMode = PFN_vkCmdSetCullModeEXT(command("vkCmdSetCullModeEXT", "vkCmdSetCullMode"));
-    dispatch.setFrontFace = PFN_vkCmdSetFrontFaceEXT(command("vkCmdSetFrontFaceEXT", "vkCmdSetFrontFace"));
-    dispatch.setDepthTestEnable = PFN_vkCmdSetDepthTestEnableEXT(command("vkCmdSetDepthTestEnableEXT", "vkCmdSetDepthTestEnable"));
-    dispatch.setDepthWriteEnable = PFN_vkCmdSetDepthWriteEnableEXT(command("vkCmdSetDepthWriteEnableEXT", "vkCmdSetDepthWriteEnable"));
-    dispatch.setDepthCompareOp = PFN_vkCmdSetDepthCompareOpEXT(command("vkCmdSetDepthCompareOpEXT", "vkCmdSetDepthCompareOp"));
-    dispatch.setStencilTestEnable = PFN_vkCmdSetStencilTestEnableEXT(command("vkCmdSetStencilTestEnableEXT", "vkCmdSetStencilTestEnable"));
-    dispatch.setStencilOp = PFN_vkCmdSetStencilOpEXT(command("vkCmdSetStencilOpEXT", "vkCmdSetStencilOp"));
+    namespace dc = vk::device_commands;
+    dc::Resolved commands;
+    const std::string refusal = dc::Refusal(lookup, vk::pipeline::CommandRoute(), vk::pipeline::LegacyMode(), &commands);
+    dispatch.beginRendering = PFN_vkCmdBeginRenderingKHR(commands.address[dc::kBeginRendering]);
+    dispatch.endRendering = PFN_vkCmdEndRenderingKHR(commands.address[dc::kEndRendering]);
+    dispatch.setCullMode = PFN_vkCmdSetCullModeEXT(commands.address[dc::kSetCullMode]);
+    dispatch.setFrontFace = PFN_vkCmdSetFrontFaceEXT(commands.address[dc::kSetFrontFace]);
+    dispatch.setDepthTestEnable = PFN_vkCmdSetDepthTestEnableEXT(commands.address[dc::kSetDepthTestEnable]);
+    dispatch.setDepthWriteEnable = PFN_vkCmdSetDepthWriteEnableEXT(commands.address[dc::kSetDepthWriteEnable]);
+    dispatch.setDepthCompareOp = PFN_vkCmdSetDepthCompareOpEXT(commands.address[dc::kSetDepthCompareOp]);
+    dispatch.setStencilTestEnable = PFN_vkCmdSetStencilTestEnableEXT(commands.address[dc::kSetStencilTestEnable]);
+    dispatch.setStencilOp = PFN_vkCmdSetStencilOpEXT(commands.address[dc::kSetStencilOp]);
     if ((dispatch.multiDraw = vk::pipeline::MultiDraw()))
     {
-        dispatch.drawMulti = PFN_vkCmdDrawMultiEXT(command("vkCmdDrawMultiEXT"));
+        dispatch.drawMulti = PFN_vkCmdDrawMultiEXT(vkGetDeviceProcAddr(g.device, "vkCmdDrawMultiEXT"));
         if (!dispatch.drawMulti) dispatch.multiDraw = 0;
     }
-    if (!dispatch.beginRendering || !dispatch.endRendering || !dispatch.setCullMode ||
-        !dispatch.setStencilOp)
+    if (!refusal.empty())
     {
-        if (!vk::pipeline::LegacyMode())
-        {
-            LOGW("renderer: the device did not give dynamic rendering or dynamic state commands");
-            RollbackInitialise();
-            return false;
-        }
-        LOGI("renderer: running in legacy mode without dynamic rendering / dynamic state commands");
+        LOGW("renderer: %s", refusal.c_str());
+        RollbackInitialise();
+        return false;
     }
+    if (!commands.Complete())
+        LOGI("renderer: running in legacy mode without dynamic rendering / dynamic state commands (%s)",
+             commands.missing.c_str());
 
     // The pool's sizes in the order the kinds may be absent from the end:
     // the texels are moved up where there is no uniform block.
@@ -659,9 +800,9 @@ bool vk::renderer::Initialise()
     vk::pipeline::LogDeviceSummary();
     StartPreparing();
     PrewarmFromCache();
-    // A lost device ends the run, the way closing the window does.
-    vk::pipeline::OnDeviceLost(crash::RequestExit);
-    vk::record::Start(MakeGatheredDraws);
+    StartKnown();
+    vk::pipeline::OnDeviceLost(EndRunOnLostDevice);
+    vk::record::Start(SettleGatheredDraws);
     g.ready = true;
     return true;
 }
@@ -674,7 +815,9 @@ void vk::renderer::Shutdown()
     // last frames are still on the GPU, and they use it -- and the last
     // commands may still be with the recorder thread.
     vk::record::Stop();
+    StopKnown();
     StopWarmupScheduler();
+    ReportKnown();
     vkDeviceWaitIdle(g.device);
     vk::gpu_time::Stop();
     StopPassTimes();
@@ -732,6 +875,7 @@ void vk::renderer::Shutdown()
     g.fetchedWidth.clear();
     g.fetchedVolume.clear();
     g.resolveEpoch++;
+    g.resolveDestinations++;
     if (g.readBack) vkDestroyBuffer(g.device, g.readBack, nullptr);
     if (g.readBackMemory) vkFreeMemory(g.device, g.readBackMemory, nullptr);
     g.readBack = VK_NULL_HANDLE;

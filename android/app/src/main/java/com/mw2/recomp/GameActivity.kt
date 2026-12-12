@@ -3,6 +3,7 @@ package com.mw2.recomp
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -45,6 +47,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -145,8 +148,26 @@ class GameActivity : AppCompatActivity(), NativeListener {
 
     private val pads = GamepadInput()
     private val gyro: GyroInput by lazy { GyroInput(this) }
-    // Between onResume and onPause: the gyroscope is read only then.
+    // Between onResume and onPause.
     private var inFront = false
+
+    // Away (syncAway): what this instance has told the runtime of the pause --
+    // paused, and hidden, which is nobody seeing the screen rather than the
+    // controls' editor -- and whether the game is seen, so that its pad, look
+    // and counters go. A new instance has told nothing (AwayTold): the run it
+    // finds may have been paused by the instance before it, which the system
+    // recreated (the language, font size or wallpaper changed), and it must say
+    // what it sees on its first sync or the run stays paused for good.
+    private val told = AwayTold()
+    private var seen = false
+    private val awayState = IntArray(3)
+    private val awayTick = Runnable { refreshAway(shownNow()) }
+
+    // The screen going off or on, which says what the lifecycle alone does
+    // not on every phone (Visibility).
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = syncAway()
+    }
     private val handler = Handler(Looper.getMainLooper())
     private var vibrator: Vibrator? = null
     // The title's motor speeds as vibrations (RumbleMotor), on the main thread.
@@ -171,7 +192,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
 
     /** Whether the run's first frames are a picture (FrameWatch.kt), and the runtime's last look at one. */
     private val frameWatch = FrameWatch()
-    private val pictureLook = IntArray(7)
+    private val pictureLook = IntArray(8)
     private var pictureSettled = false
 
     /**
@@ -195,6 +216,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             if (displayId != shownDisplay()?.displayId) return
             logDisplayMode()
             NativeBridge.nativeSetRefreshRate(refreshHz())
+            syncAway()
         }
     }
 
@@ -373,8 +395,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 val frameTimeMs = if (statsValues[4] > 0.01f) statsValues[4] else if (fps > 0) 1000f / fps else 0f
                 val framesPresented = statsValues[5].toLong()
 
-                val warmupQueued = if (statsValues.size >= 7) statsValues[6].toInt() else 0
-                val warmupCompleted = if (statsValues.size >= 8) statsValues[7].toInt() else 0
+                // Done is never above the total, and 100% only where it is done (ShaderProgress).
+                val shaders = if (statsValues.size >= 8) ShaderProgress.read(statsValues[6].toInt(), statsValues[7].toInt()) else null
                 val warmupLastMs = if (statsValues.size >= 9) statsValues[8].toInt() else 0
 
                 // Other copies heard on the network (multiplayer only). Zero
@@ -397,8 +419,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
                     if (frameTimeMs > 0f) append(String.format(Locale.US, " · %.1f ms", frameTimeMs))
                     val limit = limitText()
                     if (limit.isNotEmpty()) append(" · ").append(limit)
-                    if (warmupQueued > 0 && warmupCompleted < warmupQueued) {
-                        append(" · ").append(getString(R.string.counter_shaders, (warmupCompleted * 100) / warmupQueued))
+                    if (shaders != null && !shaders.complete) {
+                        append(" · ").append(getString(R.string.counter_shaders, shaders.percent))
                     }
                     if (isMultiplayer) append(" · LAN: ").append(lanPeers)
                     append(" ▾")
@@ -411,9 +433,10 @@ class GameActivity : AppCompatActivity(), NativeListener {
                     val notKnown = getString(R.string.hud_not_known)
                     val cpuStr = if (cpuUsagePercent >= 0f) String.format(Locale.US, "%.0f%%", cpuUsagePercent) else notKnown
                     val parts = cachedRendererInfo.split("|")
-                    val devName = if (parts.isNotEmpty() && parts[0].isNotEmpty()) parts[0] else "Vulkan Device"
-                    val renderMode = if (parts.size > 1) parts[1] else "Vulkan 1.1 Legacy RenderPass"
-                    val tcMode = if (parts.size > 2) parts[2] else "CPU Decompress Fallback"
+                    // Empty until the renderer has its device (nativeRendererInfo): not known yet, not a guess.
+                    val devName = if (parts.isNotEmpty() && parts[0].isNotEmpty()) parts[0] else notKnown
+                    val renderMode = if (parts.size > 1) parts[1] else notKnown
+                    val tcMode = if (parts.size > 2) parts[2] else notKnown
 
                     val battStr = if (battTemp > 0f) {
                         val chg = if (isCharging) getString(R.string.hud_battery_charging, battPct)
@@ -442,9 +465,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
                         line(getString(R.string.hud_device, devName))
                         line(getString(R.string.hud_backend, renderMode))
                         line(getString(R.string.hud_textures, texMb, tcMode))
-                        if (warmupQueued > 0) {
-                            val pct = (warmupCompleted * 100) / warmupQueued
-                            line(getString(R.string.hud_prewarm, warmupCompleted, warmupQueued, pct, warmupLastMs))
+                        if (shaders != null) {
+                            line(getString(R.string.hud_prewarm, shaders.done, shaders.total, shaders.percent, warmupLastMs))
                         }
                         append('\n')
 
@@ -643,20 +665,27 @@ class GameActivity : AppCompatActivity(), NativeListener {
      * here and neither this run nor a later one on it is looked at again;
      * speckle for twenty seconds or one colour for a minute is put to the
      * player, who may take the next driver or say the picture is fine. The
-     * app never switches for it by itself.
+     * app never switches for it by itself. One colour for a minute from a
+     * title whose main thread has stopped is said as that (showTitleStopped).
      */
     private fun watchPicture() {
         if (pictureSettled || failureShown || isFinishing) return
         NativeBridge.nativePictureProbe(pictureLook)
         val look = pictureLook
-        when (val verdict = frameWatch.look(look[0], look[1] != 0, look[2], look[3], look[4], look[6])) {
+        when (val verdict = frameWatch.look(look[0], look[1] != 0, look[2], look[3], look[4], look[6], look[7])) {
             FrameWatch.Verdict.WATCHING -> Unit
             FrameWatch.Verdict.GOOD -> {
                 settlePicture()
-                prefs.noteDriverVerdict(runDriverId, "good")
-                NativeBridge.nativeLog(false, "driver: the run's first frames are a picture [$runDriverId] (${frameWatch.counts()})")
+                val failed = DriverGate.failure(prefs.driverVerdicts[runDriverId])
+                prefs.noteDriverPicture(runDriverId)
+                NativeBridge.nativeLog(
+                    false,
+                    "driver: the run's first frames are a picture [$runDriverId] (${frameWatch.counts()})" +
+                        if (failed != null) "; the driver stays failed, its test said: $failed" else "",
+                )
             }
             FrameWatch.Verdict.NOISE, FrameWatch.Verdict.FLAT -> showPictureWrong(verdict == FrameWatch.Verdict.NOISE)
+            FrameWatch.Verdict.STOPPED -> showTitleStopped()
         }
     }
 
@@ -706,6 +735,34 @@ class GameActivity : AppCompatActivity(), NativeListener {
     }
 
     /**
+     * A minute of one colour from a title that gave no sign of life for half
+     * of it (FrameWatch.Verdict.STOPPED): the game's own code
+     * stopped while starting, which no driver mends. Nothing is written
+     * against the driver; the player may start the run again, go on waiting
+     * or send the log.
+     */
+    private fun showTitleStopped() {
+        failureShown = true
+        val quiet = pictureLook[7]
+        NativeBridge.nativeLog(true, "title: the game's own code stopped while starting: for $quiet s it has asked for no controller, read nothing of a fastfile and drawn nothing new," +
+            " and what its renderer presents was one colour for 60 s (${frameWatch.counts()}; ${pictureLook[6]} draws);" +
+            " not held against the driver [$runDriverId]")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.title_stopped_title)
+            .setMessage(getString(R.string.title_stopped_message, quiet))
+            .setCancelable(false)
+            .setNeutralButton(R.string.share_log, null)
+            .setPositiveButton(R.string.title_stopped_restart) { _, _ ->
+                restartRun("the run starts again on the same driver: the title had stopped while starting, which is not the driver's doing")
+            }
+            .setNegativeButton(R.string.keep_waiting) { _, _ -> goFullscreen() }
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            LogShare.share(this, LogSummary.whole(this, NativeBridge.nativeLogTail()))
+        }
+    }
+
+    /**
      * The player took the next driver over one that showed nothing or the
      * wrong thing ([why], in English): this one is written down as failed
      * here, the next is selected, and the run starts again -- the driver is
@@ -721,7 +778,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         NativeBridge.nativeLog(false, "driver: $line")
         HandOffActivity.start(this, RunRequest(title, launchData, contentLevel))
         finish()
-        handler.postDelayed({ Process.killProcess(Process.myPid()) }, 80)
+        handler.postDelayed({ SelfEnds.end(this, "the run was restarted") }, 80)
     }
 
     /**
@@ -739,7 +796,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             false,
             "driver: this run is on ${driver?.name ?: "the phone's own driver"} [$id], " +
                 (if (prefs.driverChoiceMade) "the player's choice" else "the app's choice") +
-                "; on this phone so far: ${prefs.driverVerdicts[id] ?: "untested"}",
+                "; on this phone so far: ${DeviceLost.record(prefs.driverVerdicts[id], prefs.driverLostDevices[id] ?: 0)}",
         )
         prefs.driverResults().forEach { NativeBridge.nativeLog(false, "driver: $it") }
         // A driver that has shown this game's picture on this phone is not watched again
@@ -835,7 +892,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         if (NativeBridge.title().let { it != null && it != request.title }) {
             HandOffActivity.start(this, request)
             finish()
-            Process.killProcess(Process.myPid())
+            SelfEnds.end(this, "the start was handed to the other title")
             return
         }
         if (!NativeBridge.load(request.title)) {
@@ -853,6 +910,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
         DisplayRate.request(window, shownDisplay(), prefs.fpsLimit)
         logDisplayMode()
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, handler)
+        ContextCompat.registerReceiver(
+            this, screenReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         handler.postDelayed({ sayDisplayHeld() }, 5000)
 
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1012,6 +1074,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         overlay.visibility = if (prefs.touchControls) View.VISIBLE else View.GONE
         overlay.onLayoutEdited = { overlay.layout.save(this) }
         overlay.onSelectionChanged = { editPanel?.show(it) }
+        overlay.onMenuChord = { if (started && !overlay.editing && !menu.isOpen) showMenu() }
         root.addView(
             overlay,
             FrameLayout.LayoutParams(
@@ -1128,6 +1191,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 Gravity.TOP or Gravity.END,
             ).apply { topMargin = pad(6); marginEnd = pad(6) }
         )
+        applyMenuButton()
 
         bootCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1167,12 +1231,25 @@ class GameActivity : AppCompatActivity(), NativeListener {
         setContentView(root)
     }
 
+    /**
+     * The picture shape the runtime was started with: the switch is read when the game starts, so a
+     * change made in Settings meanwhile waits for the next start.
+     */
+    private val pictureShapeOfRun: Int by lazy { prefs.pictureShape }
+
+    /**
+     * Whether the phone's graphics chip is a Mali, where the Resolution scale sizes the 3D scene and not the
+     * picture (ResolutionScale).
+     */
+    private val onMali: Boolean by lazy { ResolutionScale.isMali(DeviceInfo.gpu(this)) }
+
     /** The pixels the renderer is given: the view's, times the resolution setting (Prefs.surfaceScale). */
     private fun surfaceSize(): Pair<Int, Int> {
         val scale = prefs.surfaceScale
         val height = max(240, (surfaceView.height * scale).roundToInt())
-        val width = if (prefs.fillScreen) max(320, (height * 16f / 9f).roundToInt())
-        else max(320, (surfaceView.width * scale).roundToInt())
+        val width = if (prefs.fillScreen) {
+            max(320, (height * PictureShape.surfaceAspect(pictureShapeOfRun, Title.hasPictureShape)).roundToInt())
+        } else max(320, (surfaceView.width * scale).roundToInt())
         return width to height
     }
 
@@ -1206,7 +1283,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         }
 
         val input = EditText(this).apply {
-            hint = getString(R.string.console_hint)
+            ConsoleBox.hint(ConsoleBox.game(), isMultiplayer).takeIf { it != 0 }?.let { hint = getString(it) }
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             setPadding(pad(12), pad(10), pad(12), pad(10))
@@ -1221,16 +1298,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             orientation = LinearLayout.HORIZONTAL
         }
 
-        val presets = listOf(
-            "cg_fov 85" to getString(R.string.console_fov_wide),
-            "cg_fov 65" to getString(R.string.console_fov_default),
-            "cg_drawFPS 1" to getString(R.string.console_show_fps),
-            "god" to getString(R.string.console_god),
-            "give all" to getString(R.string.console_all_weapons),
-            "ufo" to getString(R.string.console_ufo),
-            "r_fullbright 1" to getString(R.string.console_full_bright),
-            "cg_drawGun 0" to getString(R.string.console_hide_gun),
-        )
+        val presets = ConsoleBox.chips(ConsoleBox.game(), isMultiplayer).map { it.command to getString(it.label) }
 
         for ((cmd, label) in presets) {
             val chip = Button(this).apply {
@@ -1352,14 +1420,13 @@ class GameActivity : AppCompatActivity(), NativeListener {
         prefs.graphicsSummary().take(3).forEach { NativeBridge.nativeLog(false, "graphics: $it") }
         NativeBridge.nativeSetOption("MW2_SCALE", prefs.renderScale.toString())
         // The 3D scene: left to the runtime it follows the load; whole, it
-        // is the console's on every chip; smaller, one fixed share of it.
-        when (prefs.scene) {
-            GraphicsPresets.SCENE_WHOLE -> {
-                NativeBridge.nativeSetOption("MW2_SCENE_DYNAMIC", "0")
-                NativeBridge.nativeSetOption("MW2_SCENE", "console")
-            }
-            GraphicsPresets.SCENE_SMALLER ->
-                NativeBridge.nativeSetOption("MW2_SCENE_SHARE", GraphicsPresets.SMALLER_PERCENT.toString())
+        // is the console's on every chip; smaller, one fixed share of it. On
+        // a Mali the Resolution scale is its size (ResolutionScale).
+        val resolution = prefs.sceneResolution
+        ResolutionScale.logLine(prefs.scene, (prefs.resolutionScale * 100f).roundToInt(), resolution, onMali)
+            ?.let { NativeBridge.nativeLog(false, "graphics: $it") }
+        for ((name, value) in ResolutionScale.sceneOptions(prefs.scene, resolution, onMali)) {
+            NativeBridge.nativeSetOption(name, value)
         }
         // Modern Warfare 2 alone has the hook (runtime/model_detail.cpp).
         if (!Title.isMw3) NativeBridge.nativeSetOption("MW2_LOD_BIAS", prefs.detailBias.toString())
@@ -1368,6 +1435,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // to a slower one of the rates this screen shows evenly.
         NativeBridge.nativeSetOption("MW2_FPS_AUTO", if (prefs.fpsFollowsDevice) "1" else "")
         NativeBridge.nativeSetOption("MW2_FPS_STEPS", prefs.fpsSteps.joinToString(","))
+        // The rate of each mode, for the surface's vote (runtime/frame_rate.h ModeRate).
+        NativeBridge.nativeSetOption("MW2_DISPLAY_MODES", prefs.displayModeRates.joinToString(","))
         NativeBridge.nativeSetOption("MW2_SHARPEN", prefs.sharpening.toString())
         // Unset leaves the sun's shadows to the runtime's choice for the
         // chip and the title.
@@ -1378,6 +1447,15 @@ class GameActivity : AppCompatActivity(), NativeListener {
         if (prefs.smallGpu != 0) {
             NativeBridge.nativeSetOption("MW2_SMALL_GPU", if (prefs.smallGpu == 1) "1" else "0")
         }
+        // The 4:3 picture (runtime/render_size.cpp), read at the title's start.
+        PictureShape.forRun(prefs.pictureShape, Title.hasPictureShape).forEach { (name, value) ->
+            NativeBridge.nativeSetOption(name, value)
+        }
+        // The scheduler's utilization clamp on the game thread: on where the
+        // player asked, and only on the Adreno 6xx gen1 class that shows the
+        // switch (Prefs.uclampForRun); the runtime then finds out whether the
+        // kernel takes it.
+        NativeBridge.nativeSetOption("MW2_UCLAMP", if (prefs.uclampForRun) "1" else "")
         if (!prefs.depthOfField) NativeBridge.nativeSetOption("MW2_DOF", "0")
         NativeBridge.nativeSetOption("MW2_STUTTERS", "1")
         // Full synchronous precompile at boot when the player asked for it in
@@ -1467,21 +1545,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 bo3 = Title.isBo3, mw3Multiplayer = isMw3Multiplayer, liveSignIn = prefs.liveSignIn,
             ).forEach { (name, value) -> NativeBridge.nativeSetOption(name, value) }
         }
-        // A debug build takes more switches from options.txt in the app's
-        // external folder, one MW2_NAME=value a line, after everything
-        // above: `adb shell "echo MW2_TRACE_NET=1 > /sdcard/Android/data/
-        // <package>/files/options.txt"` turns a trace on without a rebuild.
-        if (BuildConfig.DEBUG) {
-            val options = File(getExternalFilesDir(null) ?: filesDir, "options.txt")
-            if (options.isFile) {
-                options.readLines().map { it.trim() }.forEach { line ->
-                    val at = line.indexOf('=')
-                    if (at > 0 && line.startsWith("MW2_")) {
-                        NativeBridge.nativeSetOption(line.substring(0, at), line.substring(at + 1))
-                    }
-                }
-            }
-        }
+        // A debug build takes more switches from options.txt, after everything
+        // above (DebugOptions).
+        DebugOptions.apply(this)
         applyLook()
         NativeBridge.nativePadEnabled(prefs.gamepadEnabled)
     }
@@ -1543,6 +1609,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
         } else {
             NativeBridge.nativeSelectDriver("", "")
         }
+        // The way the self-test found this driver draws, where the usual way failed it
+        // (DriverSelfTest.Result.form): the renderer draws that way (runtime/gpu/vulkan/selftest.cpp, Form).
+        // Not set otherwise, so that a debug build's options.txt may still name one.
+        val form = prefs.driverForms[DriverAuto.current(this, prefs).second].orEmpty()
+        if (form.isNotEmpty()) NativeBridge.nativeSetOption("MW2_DRIVER_FORM", form)
     }
 
     // ---- the menu over the game -----------------------------------------------------
@@ -1567,6 +1638,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
             GameMenu.Entry(getString(R.string.resume)) { menu.close() },
             GameMenu.Entry(getString(R.string.menu_graphics)) { menu.push(graphicsPage()) },
             GameMenu.Choice(getString(R.string.touch_controls), onOff(), if (prefs.touchControls) 1 else 0) { setTouchControls(it == 1) },
+            GameMenu.Choice(
+                getString(R.string.menu_button),
+                listOf(getString(R.string.menu_button_shown), getString(R.string.menu_button_hidden)),
+                if (prefs.menuButton.shown) 0 else 1,
+            ) { setMenuButtonShown(it == 0) },
             GameMenu.Entry(getString(R.string.edit_controls)) { menu.close(); beginEditing() },
             GameMenu.Entry(getString(R.string.menu_look)) { menu.push(lookPage()) },
             GameMenu.Choice(getString(R.string.menu_gamepad), onOff(), if (prefs.gamepadEnabled) 1 else 0) { setGamepad(it == 1) },
@@ -1592,9 +1668,37 @@ class GameActivity : AppCompatActivity(), NativeListener {
             val counts = List(Prefs.MAX_BOTS + 1) { if (it == 0) getString(R.string.menu_bots_none) else it.toString() }
             rows.add(GameMenu.Choice(getString(R.string.menu_bots), counts, prefs.botCount.coerceIn(0, Prefs.MAX_BOTS)) { setBotCount(it) })
         }
+        rows.add(GameMenu.Entry(getString(R.string.achievements_title)) { menu.push(achievementsPage()) })
         rows.add(GameMenu.Entry(getString(R.string.share_performance)) { menu.close(); sharePerformance() })
         rows.add(GameMenu.Entry(getString(R.string.quit)) { menu.push(quitPage()) })
         menu.open(GameMenu.Page(getString(R.string.menu), rows, getString(R.string.menu_hint)))
+    }
+
+    /**
+     * The game's achievements as the Achievements screen lists them (earned
+     * first, locked ones dimmed, secret ones as such), as a page of the menu
+     * so that the game goes on under it and a pad can scroll it.
+     */
+    private fun achievementsPage(): GameMenu.Page {
+        val listing = AchievementLines.read(this, prefs.gameDirectory)
+        if (listing == null || listing.achievements.isEmpty()) {
+            val said = getString(if (listing == null) R.string.achievements_none else R.string.achievements_empty)
+            return GameMenu.Page(getString(R.string.achievements_title), listOf(GameMenu.Info(said)))
+        }
+        val rows = mutableListOf<GameMenu.Row>(GameMenu.Info(AchievementLines.summary(this, listing)))
+        for (line in AchievementLines.lines(this, listing, resources.configuration.locales[0])) {
+            rows.add(
+                GameMenu.Info(
+                    label = line.name,
+                    detail = if (line.earned.isEmpty()) line.description else line.description + "\n" + line.earned,
+                    trailing = line.score,
+                    hasIcon = true,
+                    icon = if (line.iconShown) line.icon else null,
+                    dimmed = line.dimmed,
+                ),
+            )
+        }
+        return GameMenu.Page(getString(R.string.achievements_title), rows)
     }
 
     /**
@@ -1615,9 +1719,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
         rows.add(GameMenu.Choice(getString(R.string.menu_preset), presets, preset) { chooseGraphicsPreset(it) })
 
         val percents = (35..100 step 5).toList()
+        // On a Mali the row sizes the 3D scene, which is sized where the game starts.
         rows.add(GameMenu.Choice(
-            getString(R.string.menu_resolution), percents.map { getString(R.string.menu_percent, it) },
+            getString(ResolutionScale.menuLabel(onMali)), percents.map { getString(R.string.menu_percent, it) },
             nearest(percents, (prefs.resolutionScale * 100f).roundToInt()),
+            afterRestart = ResolutionScale.afterRestart(onMali),
         ) {
             advanced {
                 prefs.resolutionScale = percents[it] / 100f
@@ -1831,13 +1937,13 @@ class GameActivity : AppCompatActivity(), NativeListener {
             sideways, sideways * prefs.touchLookVertical, prefs.touchLookAiming, prefs.gyroMode,
         )
         // Which way each axis turns, for a finger and the gyroscope, and for
-        // a controller's right stick (LookInvert).
-        val invert = prefs.lookInvert
-        overlay.lookInvert = invert
-        gyro.invert = invert
+        // a controller's right stick (LookInvert). The gyroscope has its own
+        // left and right besides: a finger never turns by that one.
+        overlay.lookInvert = prefs.lookInvert
+        gyro.invert = prefs.gyroInvert
         pads.invertRightX = prefs.invertPadHorizontal
         gyro.sensitivity = prefs.gyroSensitivity
-        gyro.listen(started && inFront && prefs.gyroMode != Prefs.GYRO_OFF)
+        gyro.listen(started && seen && prefs.gyroMode != Prefs.GYRO_OFF)
     }
 
     /** The menu's page for looking by touch and by the gyroscope; each row is taken as it is changed. */
@@ -1920,10 +2026,17 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 prefs.gyroSensitivity = quarters[it] / 4f
                 applyLook()
             })
+            // Only the gyroscope's left and right, on top of Invert looking
+            // left and right above, which a finger takes too.
+            rows.add(GameMenu.Choice(getString(R.string.invert_gyro_horizontal), onOff(), if (prefs.invertGyroHorizontal) 1 else 0) {
+                prefs.invertGyroHorizontal = it == 1
+                applyLook()
+            })
         }
+        val gyroNote = if (gyro.available) "\n\n" + getString(R.string.invert_gyro_hint) else ""
         return GameMenu.Page(
             getString(R.string.menu_look), rows,
-            getString(R.string.menu_look_note) + "\n\n" + getString(R.string.invert_pad_hint),
+            getString(R.string.menu_look_note) + "\n\n" + getString(R.string.invert_pad_hint) + gyroNote,
         )
     }
 
@@ -2034,6 +2147,30 @@ class GameActivity : AppCompatActivity(), NativeListener {
         overlay.visibility = if (on) View.VISIBLE else View.GONE
     }
 
+    /**
+     * The Menu button as the setting has it, and the touch chord that stands in for it while it is
+     * hidden. Not on screen while the pad is being edited, whatever the setting says.
+     */
+    private fun applyMenuButton() {
+        val shown = prefs.menuButton.shown
+        menuButton.visibility = if (shown && !overlay.editing) View.VISIBLE else View.GONE
+        overlay.menuChordEnabled = !shown
+    }
+
+    /** The first time it is hidden the player is told, once, how to open the menu (MenuButtonSetting.hide). */
+    private fun setMenuButtonShown(shown: Boolean) {
+        if (shown) prefs.menuButton.show()
+        else if (prefs.menuButton.hide()) {
+            // A dialog, not a toast: a toast cuts a text this long to two lines.
+            AlertDialog.Builder(this)
+                .setMessage(R.string.menu_hidden_notice)
+                .setPositiveButton(R.string.close, null)
+                .setOnDismissListener { goFullscreen() }
+                .show()
+        }
+        applyMenuButton()
+    }
+
     private fun setGamepad(on: Boolean) {
         prefs.gamepadEnabled = on
         pads.setEnabled(on)
@@ -2063,7 +2200,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         finishAndRemoveTask()
         // The only way to end a guest that is inside recompiled code. The
         // launcher is another process and carries on.
-        handler.postDelayed({ Process.killProcess(Process.myPid()) }, 120)
+        handler.postDelayed({ SelfEnds.end(this, "the player quit the game") }, 120)
     }
 
     /**
@@ -2090,7 +2227,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             .setCancelable(false)
         val leave = {
             finish()
-            handler.postDelayed({ Process.killProcess(Process.myPid()) }, 80)
+            handler.postDelayed({ SelfEnds.end(this, "the game could not start and the player left") }, 80)
         }
         if (offerBuild || chooseDisc) {
             dialog.setPositiveButton(if (offerBuild) R.string.setup_build_here else R.string.choose_disc_image) { _, _ ->
@@ -2113,19 +2250,19 @@ class GameActivity : AppCompatActivity(), NativeListener {
         if (!prefs.touchControls) setTouchControls(true)
         overlay.editing = true
         overlay.select(null)
-        menuButton.visibility = View.GONE
+        applyMenuButton()
         if (editPanel == null) editPanel = EditPanel()
         editPanel?.attach()
-        NativeBridge.nativeSetPaused(true)
+        syncAway()
     }
 
     private fun endEditing(save: Boolean) {
         overlay.editing = false
         overlay.select(null)
         editPanel?.detach()
-        menuButton.visibility = View.VISIBLE
+        applyMenuButton()
         if (save) overlay.layout.save(this)
-        NativeBridge.nativeSetPaused(false)
+        syncAway()
         goFullscreen()
     }
 
@@ -2321,7 +2458,62 @@ class GameActivity : AppCompatActivity(), NativeListener {
         inFront = true
         goFullscreen()
         if (!started) return
-        NativeBridge.nativeSetPaused(false)
+        syncAway()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        inFront = false
+        if (!started) return
+        syncAway()
+        overlay.layout.save(this)
+        // A game left in the background may be killed without another word.
+        prefs.flush()
+    }
+
+    // ---- away: whether anybody can see the game -----------------------------------------
+
+    /** Somebody sees the game: the activity is in front, the display is on and the device interactive (Visibility). */
+    private fun shownNow(): Boolean = Visibility.shown(
+        inFront,
+        try { shownDisplay()?.state } catch (_: Throwable) { null },
+        try { getSystemService(PowerManager::class.java)?.isInteractive } catch (_: Throwable) { null },
+    )
+
+    /**
+     * Tells the runtime whether anybody can see the game, and puts the app's
+     * own side right: called wherever that may have changed -- the lifecycle,
+     * the display's state, the screen going off or on, the controls' editor.
+     * Not in front, or the display off or dozing, pauses the game as before
+     * (nothing is drawn, the mixer is held and the stream paused, the title
+     * stops) unless other players are in it, which the runtime then keeps
+     * going for a time with nothing drawn (runtime/away_policy.h). The editor
+     * pauses it under the player's eyes, which is no time away.
+     */
+    private fun syncAway() {
+        if (!started) return
+        val shown = shownNow()
+        val paused = !shown || overlay.editing
+        val hidden = !shown
+        var changed = false
+        if (told.needsTelling(paused, hidden)) {
+            NativeBridge.nativeSetPaused(paused, hidden)
+            changed = true
+        }
+        if (shown && !seen) {
+            seen = true
+            whenShown()
+            changed = true
+        } else if (!shown && seen) {
+            seen = false
+            whenHidden()
+            changed = true
+        }
+        if (changed) refreshAway(shown)
+    }
+
+    /** The game is seen again, or for the first time. */
+    private fun whenShown() {
         // A trim while the window was away may have cut the texture cache.
         // Without this it stays cut, and every texture is uploaded again on
         // every draw for the rest of the run.
@@ -2336,14 +2528,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
         handler.post(statsTick)
     }
 
-    override fun onPause() {
-        super.onPause()
-        inFront = false
-        if (!started) return
-        // Nothing is presented while the activity is away, the mixer is
-        // muted, and the touch pad lets go of whatever was held -- a trigger
-        // stuck down through a phone call would empty a magazine into a wall.
-        NativeBridge.nativeSetPaused(true)
+    /** Nobody sees the game: nothing is presented, and the pad lets go. */
+    private fun whenHidden() {
+        // Nothing is presented while the game is away, the mixer is muted, and
+        // the touch pad lets go of whatever was held -- a trigger stuck down
+        // through a phone call would empty a magazine into a wall.
         overlay.releaseEverything()
         gyro.listen(false)
         // A vibration the game was holding stops with it.
@@ -2351,9 +2540,22 @@ class GameActivity : AppCompatActivity(), NativeListener {
         handler.removeCallbacks(rumbleTick)
         try { vibrator?.cancel() } catch (_: Throwable) {}
         handler.removeCallbacks(statsTick)
-        overlay.layout.save(this)
-        // A game left in the background may be killed without another word.
-        prefs.flush()
+    }
+
+    /**
+     * The game's notification and the phone's processor follow where the
+     * runtime says the game stands (AwayNotice): the line that says it is held
+     * or kept for others, with the minutes left and a button that ends the
+     * match, and the processor held awake for as long as it is kept and no
+     * longer.
+     */
+    private fun refreshAway(shown: Boolean) {
+        handler.removeCallbacks(awayTick)
+        if (!NativeBridge.isLoaded()) return
+        NativeBridge.nativeAway(awayState)
+        val plan = AwayNotice.plan(shown, awayState[0], awayState[1], awayState[2])
+        AwayKeep.apply(this, plan)
+        if (plan.recheckMs > 0) handler.postDelayed(awayTick, plan.recheckMs)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -2387,13 +2589,15 @@ class GameActivity : AppCompatActivity(), NativeListener {
         monitorThread = null
         handler.removeCallbacksAndMessages(null)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        try { unregisterReceiver(screenReceiver) } catch (_: IllegalArgumentException) {}
+        AwayKeep.release()
         pads.stopListening()
         NativeBridge.listener = null
         if (started && !isChangingConfigurations) {
             // The activity is going for good: the run goes with it.
             GameService.stop(this)
             NativeBridge.nativeRequestStop()
-            Process.killProcess(Process.myPid())
+            SelfEnds.end(this, "the game's screen was closed: the player left it or removed the task")
         }
     }
 
@@ -2456,14 +2660,19 @@ class GameActivity : AppCompatActivity(), NativeListener {
 
     /**
      * Shown over the top of the game for ten seconds, whole: a toast is cut
-     * at two lines.
+     * at two lines. An empty text takes the one on screen down (the renderer's
+     * "Preparing graphics" once its pipelines are built).
      */
     override fun onNotice(text: String) {
         handler.post {
-            if (isFinishing || text.isEmpty()) return@post
+            if (isFinishing) return@post
             noticeView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            if (text.isEmpty()) {
+                noticeView = null
+                return@post
+            }
             val view = TextView(this).apply {
-                this.text = text
+                this.text = NoticeKeys.text(this@GameActivity, text)
                 setTextColor(Color.argb(245, 255, 236, 214))
                 textSize = 14f
                 setPadding(pad(14), pad(8), pad(14), pad(8))
@@ -2487,6 +2696,41 @@ class GameActivity : AppCompatActivity(), NativeListener {
                     noticeView = null
                 }
             }, 10_000L)
+        }
+    }
+
+    /**
+     * The popup's picture and the chime are made off the runtime's thread,
+     * which is the title's own: a few milliseconds of text layout are not
+     * the game's to lose, and unlocks that come together are shown one
+     * after the other in the order they came (this is a single thread).
+     */
+    private val achievementWork: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "achievement-popup").apply { isDaemon = true } }
+    }
+
+    /**
+     * The title earned an achievement (the runtime has recorded it already):
+     * the popup over the picture, which Settings can turn off, and the chime,
+     * which it can turn off on its own.
+     */
+    override fun onAchievement(id: Int, name: String, gamerscore: Int) {
+        val popup = prefs.achievementPopups
+        val sound = prefs.achievementSound
+        android.util.Log.i("achievement", "$id earned: popup ${if (popup) "on" else "off"}, sound ${if (sound) "on" else "off"}")
+        if (!popup && !sound) return
+        val folder = Achievements.folder(prefs.gameDirectory)
+        achievementWork.execute {
+            if (sound) AchievementChime.play()
+            if (!popup) return@execute
+            try {
+                val picture = AchievementToast.forAchievement(this, folder, Title.titleId, id, name, gamerscore)
+                NativeBridge.nativeShowToast(AchievementToast.pixels(picture), picture.width, picture.height)
+                android.util.Log.i("achievement", "$id popup ${picture.width}x${picture.height} handed to the runtime")
+                picture.recycle()
+            } catch (failure: Throwable) {
+                android.util.Log.w("achievement", "the popup for $id was not drawn", failure)
+            }
         }
     }
 

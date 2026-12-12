@@ -24,10 +24,18 @@ namespace kernel
 
     // The threads blocked in a kernel wait, and on what: for the watchdog.
     void ReportWaits();
+    // How many waits an event's set ended though a reset came before the
+    // waiting thread had run (objects.h, WakesKept), if any did.
+    void ReportWakesKept();
 
     void Initialise(const std::filesystem::path& gameRoot,
                     const std::vector<uint8_t>& xexHeader = {});
     const std::filesystem::path& GameRoot();
+    // The title's SPA (xdbf.h): its executable's resource named by its title
+    // ID, where it lies in the loaded image, found as the kernel starts. Null
+    // for an executable without one, or a run with no XEX header (a flat-PE
+    // development run).
+    const uint8_t* Spa(uint32_t& size);
 
     uint32_t AllocateGuest(uint32_t size, uint32_t alignment = 16);
     uint32_t AllocatePhysical(uint32_t size, uint32_t alignment = 4096);
@@ -102,6 +110,21 @@ namespace kernel
 
     // XNotify: queues a notification for every listener that asked for its area.
     void PostNotification(uint32_t id, uint32_t param);
+    // The online service came up after the title had started (the relay
+    // server's start runs beside the title, online/service.cpp): what the
+    // console tells a title whose cable is plugged in -- the link changed -- is
+    // posted, for the titles whose link follows the service and never when it
+    // is forced; the lobbies the title made before are advertised; and the
+    // sign-in stays as it was: Xbox LIVE waits for the next start unless the
+    // title is released to it (online/arrival.h). Any thread.
+    void OnlineArrived();
+    // The link notice, posted to every listener; one that nobody heard is told
+    // to the first listener a title makes after it.
+    void PostLinkArrived();
+    // The system-link game, the matchmaking listing and the joinable session
+    // the title has made, told to the service again: the first time it is
+    // there for them.
+    void RepublishSessions();
     // An accepted Xbox LIVE invitation: XInviteGetAcceptedInfo reports it from
     // here on, and the title is told it arrived.
     void AcceptInvite(uint64_t inviterAccount, const uint8_t* session60, bool fromInvite);
@@ -197,14 +220,6 @@ namespace kernel
     // The 8-byte id of the session this machine hosts or joined, which
     // XNetInAddrToXnAddr names for a player the title did not look up itself.
     void NoteSessionId(const void* id8);
-    // Whether the title has taken a datagram from another copy of the game
-    // in the last `seconds`: through the online service (relay, LAN or
-    // Steam), whoever hosts. A match or a lobby with other players sends
-    // several a second; bots, the campaign and a game alone send none to
-    // this copy, and with no service (MW2_NETWORK=none) nothing else can
-    // reach it. The app's pause keeps such a game running
-    // (android::WaitWhilePaused), so the others keep their match.
-    bool OthersHeard(double seconds);
 
     // A search's answer, for XNetQosLookup: the round trip to the player
     // hosting a session and what that host offers to a probe, by the

@@ -42,6 +42,23 @@ namespace vk::renderer
     // level (shader_preload.cpp): it is translated and compiled on a worker
     // thread now, so its first draw finds it ready. Any thread; returns at once.
     void PrepareShader(bool pixel, const uint32_t* code, size_t words);
+    // The same, in a title whose levels' pipelines the app has a list of
+    // (known_pipelines.h): a program the list names is kept, and a pipeline
+    // of the list is built by the warm-up's threads once both of its
+    // programs have been handed over. True where the list names the program
+    // and has it. False where no list is in use, and where the list has no
+    // name for it: nothing was done with the program, and it is the
+    // caller's to have built ahead or to leave to its first draw
+    // (shader_preload.cpp). Any thread, before Initialise too; returns at
+    // once.
+    bool LoadedShader(bool pixel, const uint32_t* code, size_t words);
+    // Whether LoadedShader has a use for a program: not in a title without
+    // a list, and not on a device the list is not used on, where this is
+    // the load of one flag. Counts the hand-over where it has. Any thread.
+    bool LoadsWanted(bool pixel);
+    // Whether the renderer has said yet if this run uses a list: not before
+    // Initialise, when LoadsWanted answers as if it did. Any thread.
+    bool LoadsDecided();
 
     // The game is going out of sight and may not come back: what the run
     // has recorded and compiled since the last save is written now (the
@@ -54,6 +71,13 @@ namespace vk::renderer
     // has taken (0: none is): for the log's line about a window that has had
     // no frame for a while (gpu::WatchFrames). Any thread.
     void PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& longestBuildingMs);
+    // How long the ring consumer has stood still for pipelines so far, the
+    // one it stands for now included -- built at a draw, or waited for from
+    // the threads that build them -- and how many times: for the hang monitor
+    // (crash.cpp), which reads a ring batch that took seconds of that as a
+    // level's pipelines being built, not as the consumer hung in whatever
+    // stage it has reached since. Any thread.
+    void StoodForPipelines(uint64_t& microseconds, uint64_t& times);
 
     // What the draw packet carries that the register file does not.
     struct DrawCall
@@ -74,6 +98,16 @@ namespace vk::renderer
     };
 
     void Draw(const gpu::RegisterFile& registers, const DrawCall& call);
+
+    // A draw the command stream holds further on than the consumer is, as the
+    // command processor's look-ahead reads it (gpu::detail::LookAhead):
+    // `registers` as the stream will have left them by then -- those below the
+    // constant windows; the constants are not kept -- and what its packet and
+    // the loads before it say. Nothing is drawn. The pipeline the draw will
+    // ask for, where it has never been built, is given to the threads that
+    // build them, ahead of the ones nothing waits for. The ring consumer's
+    // thread, inside a draw.
+    void Foresee(const gpu::RegisterFile& registers, const DrawCall& call);
 
     // A draw issued in copy mode: copy the colour or depth target where the
     // copy registers say it goes.

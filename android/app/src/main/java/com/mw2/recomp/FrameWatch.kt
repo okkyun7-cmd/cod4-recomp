@@ -10,15 +10,23 @@ package com.mw2.recomp
  * frame twice a second (runtime/gpu/vulkan/picture_probe.h) and this decides
  * over the looks:
  *
- *   GOOD   [GOOD_LOOKS] looks in a row were a picture. Final: the driver
+ *   GOOD   [GOOD_LOOKS] looks in a row were a picture, and no more than
+ *          half of the looks judged were one colour. Final: the driver
  *          draws, nothing is looked at again in this run, and no later run
  *          on it is watched (GameActivity).
  *   NOISE  [NOISE_LOOKS] looks were judged, no run of pictures among them,
  *          and four in five were speckle.
  *   FLAT   [FLAT_LOOKS] looks were judged and every one was a single colour
  *          the game had drawn on.
+ *   STOPPED  FLAT's looks from a title that has given no sign of life for
+ *          [STOPPED_SECONDS] seconds or more, neither asked for a controller
+ *          nor read a file (the runtime's title_pulse.h): its renderer's
+ *          thread goes on presenting the black it was last told to draw. No
+ *          driver mends that, so it is put to the player as the game's
+ *          (GameActivity.showTitleStopped) and nothing is written against
+ *          the driver.
  *
- * Both are slow on purpose, and for either the app only asks the player
+ * NOISE and FLAT are slow on purpose, and for either the app only asks the player
  * (GameActivity.showPictureWrong): a wrong switch in the middle of a game
  * would be worse than what it mends.
  *
@@ -42,10 +50,15 @@ package com.mw2.recomp
  *    99 times a frame under its logos, its videos and the black between
  *    them, and 3,588 under a level's fade.) What keeps a healthy run clear
  *    is time: the longest stretch of one colour in any recording is 8
- *    seconds, where the verdict wants 60.
+ *    seconds, where the verdict wants 60. A frame is one colour when
+ *    [ONE_COLOUR] per thousand of it or more is the one colour, not only
+ *    when every sample is: the runtime's strict test took a black frame with a
+ *    few lit samples for a picture (C0138). The Thor's and the Flip 2's
+ *    own starts, run through this, are still called a picture after 7 to
+ *    9 looks judged.
  */
 class FrameWatch {
-    enum class Verdict { WATCHING, GOOD, NOISE, FLAT }
+    enum class Verdict { WATCHING, GOOD, NOISE, FLAT, STOPPED }
 
     /** What one look was. IDLE: one colour that nothing was drawn on, which says nothing. */
     enum class Kind { IDLE, FLAT, SPECKLE, PICTURE }
@@ -62,9 +75,10 @@ class FrameWatch {
     /**
      * One look, as NativeBridge.nativePictureProbe hands it over: [serial]
      * counts the frames looked at (the same serial twice is the same look,
-     * and 0 is none yet). Returns the verdict so far.
+     * and 0 is none yet); [quiet] is the seconds since the title last asked
+     * for a controller or read a file. Returns the verdict so far.
      */
-    fun look(serial: Int, flat: Boolean, isolated: Int, ground: Int, stable: Int, draws: Int): Verdict {
+    fun look(serial: Int, flat: Boolean, isolated: Int, ground: Int, stable: Int, draws: Int, quiet: Int = 0): Verdict {
         if (verdict == Verdict.GOOD || serial <= 0 || serial == lastSerial) return verdict
         lastSerial = serial
         when (kind(flat, isolated, ground, stable, draws)) {
@@ -75,9 +89,10 @@ class FrameWatch {
         }
         judged++
         verdict = when {
-            pictureRun >= GOOD_LOOKS -> Verdict.GOOD
+            // A run whose looks are mostly one colour has not shown a picture by six in a row.
+            pictureRun >= GOOD_LOOKS && flatLooks * 2 <= judged -> Verdict.GOOD
             judged >= NOISE_LOOKS && speckleLooks * 5 >= judged * 4 -> Verdict.NOISE
-            judged >= FLAT_LOOKS && flatLooks == judged -> Verdict.FLAT
+            judged >= FLAT_LOOKS && flatLooks == judged -> if (quiet >= STOPPED_SECONDS) Verdict.STOPPED else Verdict.FLAT
             else -> Verdict.WATCHING
         }
         return verdict
@@ -93,6 +108,12 @@ class FrameWatch {
         const val NOISE_LOOKS = 40
         /** A minute of looks. */
         const val FLAT_LOOKS = 120
+        /**
+         * Seconds without a sign of life from the title from which a minute of one colour is the
+         * title's doing: half the minute. A title in play, in a menu or under a film asks for the
+         * controllers every frame, and one that is loading reads its files.
+         */
+        const val STOPPED_SECONDS = 30
         /** Per thousand samples unlike all four neighbours. */
         const val SPECKLE = 80
         /** Per thousand samples of the frame's middle colour. */
@@ -102,9 +123,18 @@ class FrameWatch {
         /** Draws in a frame of one colour that make it the game's: any. */
         const val DRAWS = 1
 
+        /**
+         * Per thousand samples of the frame's middle colour from which a frame is one colour: all
+         * but a speck of it. A black screen with a cursor, a spinner or a line of small print in
+         * it is the game's black, not a picture (C0138: Black Ops III on a Mali-G57 drew 998 in a
+         * thousand black with a handful of lit samples for six looks in a row, and those six were
+         * called a picture).
+         */
+        const val ONE_COLOUR = 990
+
         /** Per thousand: [isolated], [ground], [stable] (picture_probe.h); [draws] the frame's. */
         fun kind(flat: Boolean, isolated: Int, ground: Int, stable: Int, draws: Int): Kind = when {
-            flat -> if (draws >= DRAWS) Kind.FLAT else Kind.IDLE
+            flat || ground >= ONE_COLOUR -> if (draws >= DRAWS) Kind.FLAT else Kind.IDLE
             isolated >= SPECKLE && ground >= GROUND && stable * MOVED <= isolated -> Kind.SPECKLE
             else -> Kind.PICTURE
         }

@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quitButton: Button
     private lateinit var detailTitle: TextView
     private lateinit var detailText: TextView
+    private lateinit var detailScroll: android.widget.ScrollView
     private lateinit var versionTag: TextView
     private lateinit var directLaunchSwitch: androidx.appcompat.widget.SwitchCompat
     /** The disc image an app of one title would install from: a path, or the document the player chose for the build. */
@@ -79,6 +80,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Whether the guided setup was opened by itself since this launcher started: it is not put in front of a player twice. */
     private var setupOpened = false
+
+    /** The guided setup was asked for by itself in this launcher instance and may be waiting for the graphics check or its screen. */
+    private var setupRequested = false
 
     /** The guided setup (SetupActivity): its last screen's Play comes back here, to the one way a run is started. */
     private val setup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
@@ -151,6 +155,7 @@ class MainActivity : AppCompatActivity() {
         quitButton = findViewById(R.id.entry_quit)
         detailTitle = findViewById(R.id.detail_title)
         detailText = findViewById(R.id.detail_text)
+        detailScroll = findViewById(R.id.detail_scroll)
         versionTag = findViewById(R.id.version_tag)
         directLaunchSwitch = findViewById(R.id.direct_launch_switch)
         displayNotice = findViewById(R.id.display_notice)
@@ -295,6 +300,11 @@ class MainActivity : AppCompatActivity() {
             showDetail(getString(R.string.entry_settings), getString(R.string.settings_detail))
             startActivity(Intent(this, SettingsActivity::class.java))
         }
+        findViewById<Button>(R.id.entry_achievements).setOnClickListener {
+            select(it as Button)
+            showDetail(getString(R.string.achievements_title), getString(R.string.achievements_detail))
+            startActivity(Intent(this, AchievementsActivity::class.java))
+        }
         findViewById<Button>(R.id.log).setOnClickListener {
             select(it as Button)
             showDetail(getString(R.string.view_log), "")
@@ -434,6 +444,7 @@ class MainActivity : AppCompatActivity() {
         // The driver the app chooses by itself, when something it was chosen
         // for has changed, and what the last run said of the one in use
         // (DriverAuto.kt).
+        considerGraphicsCheck()
         considerDriver()
         // The game's own disc read error, which ends the run without a word
         // of its own: said here, once (DirtyDisc.kt).
@@ -457,6 +468,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var driverBusy = false
+    private var driverPassDone = false
     private var driverAskedFor = ""
 
     /**
@@ -473,28 +485,48 @@ class MainActivity : AppCompatActivity() {
         driverBusy = true
         thread(name = "driver-auto", isDaemon = true) {
             var after: String? = null
+            var lost: DriverAuto.LostTold? = null
             var outcome: DriverAuto.Outcome? = null
             var rescue: DriverRescue.Offer? = null
+            var unsupported = false
             try {
                 after = DriverAuto.afterRun(this, prefs)
+                lost = DriverAuto.afterLostDevice(this, prefs)
                 outcome = DriverAuto.run(this, prefs, allowMetered, force)
                 rescue = DriverRescue.offer(this, prefs)
+                // A phone the first-screen check told that no driver can run the game gets that screen, and not this pass's
+                // "no driver passed" besides.
+                unsupported = GraphicsPreflight.known(prefs, GraphicsPreflight.currentKey(this)) is GraphicsPreflight.Decision.Screen
             } catch (error: Throwable) {
                 DriverAuto.log(this, "the choice could not be made: $error")
             }
             runOnUiThread {
                 driverBusy = false
+                driverPassDone = true
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                // A start that waited for this answer (gateOnDriver) is made now.
+                val waiting = pendingStart
+                pendingStart = null
+                waiting?.invoke()
                 val notice = prefs.driverNotice
                 if (notice.isNotEmpty()) prefs.driverNotice = ""
-                val message = listOfNotNull(notice.ifEmpty { null }, after, outcome?.message).distinct().joinToString("\n\n")
-                if (message.isNotEmpty()) {
+                val told = lost
+                val message = listOfNotNull(notice.ifEmpty { null }, after, told?.message, outcome?.message.takeIf { !unsupported }).distinct().joinToString("\n\n")
+                if (message.isNotEmpty() && gateDialog?.isShowing != true) {
                     refresh()
-                    AlertDialog.Builder(this)
+                    val dialog = AlertDialog.Builder(this)
                         .setTitle(R.string.graphics_driver)
                         .setMessage(message)
                         .setPositiveButton(R.string.close, null)
+                        .also { builder -> if (told != null) builder.setNeutralButton(R.string.share_log, null) }
                         .show()
+                    if (told != null) {
+                        // Told: not again. Sharing leaves the message up; the report carries the driver's own error file.
+                        prefs.deviceLostTold = told.key
+                        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                            LogShare.share(this, LogSummary.whole(this, safely("") { NativeBridge.nativeLogTail() }))
+                        }
+                    }
                 }
                 val wanted = outcome?.wantsDownload
                 if (wanted != null && wanted.id != driverAskedFor) {
@@ -509,6 +541,178 @@ class MainActivity : AppCompatActivity() {
                 rescue?.let(::askRescue)
             }
         }
+    }
+
+    // ---- the graphics check at the first screen (GraphicsPreflight.kt) ----------
+
+    /** What the check found on this phone, null until it has in this process. */
+    private var graphicsDecision: GraphicsPreflight.Decision? = null
+    private var graphicsKey = ""
+    private var graphicsContinued = false
+    private var graphicsBusy = false
+    private var graphicsDialog: AlertDialog? = null
+
+    /** What was asked for while the check ran (afterGraphicsCheck): done when the player says Continue anyway, or at once where nothing is missing. */
+    private var afterGraphics: (() -> Unit)? = null
+
+    /** An "Update available" notice that came while the first screen's check is running or its screen is up: not stacked over it. */
+    private var pendingUpdateNotice: (() -> Unit)? = null
+
+    /**
+     * Shows [show] (the update notice) once the graphics check has had its say: at once where it found nothing, after the
+     * screen where the player took Continue anyway, and never where the phone cannot run the game and the player has not
+     * (a newer app is no use to it; Check for updates in the menu still asks).
+     */
+    private fun whenGraphicsSettled(show: () -> Unit) {
+        pendingUpdateNotice = show
+        releaseUpdateNotice()
+    }
+
+    private fun releaseUpdateNotice() {
+        val notice = pendingUpdateNotice ?: return
+        val decision = graphicsDecision ?: return
+        if (decision is GraphicsPreflight.Decision.Screen && !graphicsContinued) return
+        pendingUpdateNotice = null
+        if (!isFinishing && !isDestroyed) notice()
+    }
+
+    /**
+     * The phone's own graphics driver against the features the renderer requires, before the disc step: off the
+     * main thread, once for each app, catalogue and system build (GraphicsPreflight.known). Its answer is a
+     * screen where no driver can run the game, and nothing otherwise.
+     */
+    private fun considerGraphicsCheck() {
+        if (graphicsBusy || graphicsDecision != null) return
+        graphicsBusy = true
+        thread(name = "graphics-check", isDaemon = true) {
+            var key = ""
+            var decision: GraphicsPreflight.Decision = GraphicsPreflight.Decision.None
+            try {
+                key = GraphicsPreflight.currentKey(this)
+                decision = GraphicsPreflight.known(prefs, key) ?: GraphicsPreflight.check(this, prefs)
+            } catch (error: Throwable) {
+                DriverAuto.log(this, "first-screen check: it could not be made: $error")
+            }
+            runOnUiThread {
+                graphicsBusy = false
+                graphicsKey = key
+                graphicsContinued = GraphicsPreflight.continued(prefs, key)
+                graphicsDecision = decision
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val waiting = afterGraphics
+                afterGraphics = null
+                if (decision is GraphicsPreflight.Decision.Screen && !graphicsContinued) {
+                    showGraphicsScreen(decision.found, waiting)
+                } else if (waiting != null) {
+                    waiting.invoke()
+                    refresh()
+                }
+                releaseUpdateNotice()
+            }
+        }
+    }
+
+    /**
+     * Runs [next] (the guided setup, the install screen) when the phone's graphics check allows it: at once where it
+     * is known and finds nothing, after the check where it is running, and after Continue anyway where it found
+     * a required feature missing.
+     */
+    private fun afterGraphicsCheck(next: () -> Unit) {
+        val decision = graphicsDecision
+        when {
+            decision == null -> {
+                afterGraphics = next
+                status.text = getString(R.string.driver_checking)
+                considerGraphicsCheck()
+            }
+            decision is GraphicsPreflight.Decision.Screen && !graphicsContinued -> showGraphicsScreen(decision.found, next)
+            else -> next()
+        }
+    }
+
+    /**
+     * The one screen for a phone that cannot run the game: what no setting or driver can change and what the games
+     * need, then the chip, the driver and the missing feature. Continue anyway lets the player on, for a verdict may
+     * be wrong; it is remembered for this app, catalogue and system build. The buttons are in the scrolling body and not
+     * in the dialog's own bar: at the largest font in landscape that bar stacks three buttons and cuts two off (K56,
+     * font scale 2.0).
+     */
+    private fun showGraphicsScreen(found: GraphicsPreflight.Found, next: (() -> Unit)?) {
+        if (graphicsDialog?.isShowing == true) return
+        DriverAuto.log(this, "first-screen check: the screen is shown (${found.missing})")
+        graphicsDialog = ScrollDialog.show(
+            this,
+            R.string.graphics_check_title,
+            getString(R.string.graphics_check_message, found.chip, found.driver, found.missing),
+            listOf(
+                ScrollDialog.Action(R.string.graphics_check_continue, bold = true) {
+                    graphicsContinued = true
+                    prefs.graphicsCheckContinued = graphicsKey
+                    DriverAuto.log(this, "first-screen check: the player continues anyway (${found.missing})")
+                    next?.invoke()
+                    releaseUpdateNotice()
+                },
+                // Sharing leaves the screen up.
+                ScrollDialog.Action(R.string.share_log, dismisses = false) {
+                    LogShare.share(this, LogSummary.whole(this, safely("") { NativeBridge.nativeLogTail() }))
+                },
+                ScrollDialog.Action(R.string.close),
+            ),
+            // Closed without Continue anyway: the launcher is as it was, and says what it is waiting for no more.
+            onDismiss = { refresh() },
+        )
+    }
+
+    private var pendingStart: (() -> Unit)? = null
+    private var gateDialog: AlertDialog? = null
+
+    /**
+     * True when the run is not started now. Either the driver in use has not
+     * been tested yet and its pass is still running (the start waits for the
+     * answer: considerDriver), or it failed the app's test and the player is
+     * told before the run rather than shown a black screen after it
+     * (DriverGate: cases C0127, C0132). [again] starts the run once more,
+     * after the wait or the player's word.
+     */
+    private fun gateOnDriver(again: () -> Unit): Boolean {
+        val (_, id) = DriverAuto.current(this, prefs)
+        val verdict = prefs.driverVerdicts[id]
+        // Also before the pass has begun: "Start the game when the app opens" starts the run in onResume
+        // before considerDriver does, and a driver nothing is known of yet would then run without the form
+        // its test finds (MW2_DRIVER_FORM: a Mali r32p0 to r34p0 with no form draws black).
+        if (verdict == null && (driverBusy || !driverPassDone)) {
+            pendingStart = again
+            status.text = getString(R.string.driver_checking)
+            if (!driverBusy) considerDriver()
+            return true
+        }
+        val accepted = prefs.driverAccepted.let { if (it.startsWith("$id\t")) it.substringAfter('\t') else "" }
+        val ask = DriverGate.decide(verdict, accepted) as? DriverGate.Decision.Ask ?: return false
+        // The first screen told the player this very failure (a required feature missing, GraphicsPreflight) and they tapped
+        // Continue anyway: the game starts, and the second dialog for the same reason is not shown.
+        if (GraphicsPreflight.gateSpared(ask.why, GraphicsPreflight.continuedAtLastCheck(prefs))) {
+            DriverAuto.log(this, "the game is started on $id although its test failed: ${ask.why} (the player took Continue anyway at the first screen)")
+            return false
+        }
+        if (gateDialog?.isShowing == true) return true
+        DriverAuto.log(this, "the game is not started on $id: its test failed: ${ask.why}")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.driver_gate_title)
+            .setMessage(getString(R.string.driver_gate_message, DriverGate.plain(ask.why), DeviceInfo.gpu(this)))
+            .setPositiveButton(R.string.close, null)
+            .setNeutralButton(R.string.share_log, null)
+            .setNegativeButton(R.string.driver_gate_try) { _, _ ->
+                prefs.driverAccepted = "$id\t${ask.why}"
+                DriverAuto.log(this, "the player starts on $id although its test failed: ${ask.why}")
+                again()
+            }
+            .show()
+        gateDialog = dialog
+        // Sharing leaves the message up, as the run's own messages do.
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            LogShare.share(this, LogSummary.whole(this, safely("") { NativeBridge.nativeLogTail() }))
+        }
+        return true
     }
 
     private var dirtyDiscDialog: AlertDialog? = null
@@ -634,7 +838,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openSetup() = setup.launch(Intent(this, SetupActivity::class.java))
+    /** The guided setup, after the first screen's graphics check has had its say (afterGraphicsCheck): the disc step is the one it spares a player. */
+    private fun openSetup() = afterGraphicsCheck {
+        setupOpened = true
+        setup.launch(Intent(this, SetupActivity::class.java))
+    }
 
     /** The large button's two lines: what it does, and under it, smaller, what that is. */
     private fun largeButton(first: String, second: String) {
@@ -790,8 +998,9 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         showSetup(step)
-        if (!prefs.setupFinished && !setupOpened) {
-            setupOpened = true
+        // Asked for once for each launcher; it is opened (setupOpened, kept across a recreation) when the graphics check lets it.
+        if (!prefs.setupFinished && !setupOpened && !setupRequested) {
+            setupRequested = true
             openSetup()
         }
         return false
@@ -851,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The install screen of an app of one title, from the disc image found on the device when there is one. */
-    private fun install(title: Title) {
+    private fun install(title: Title) = afterGraphicsCheck {
         startActivity(
             Intent(this, InstallActivity::class.java).apply {
                 putExtra(InstallActivity.EXTRA_TITLE, title.name)
@@ -1024,6 +1233,9 @@ class MainActivity : AppCompatActivity() {
             showDetail(getString(R.string.cannot_start), getString(R.string.cannot_start_build))
             return
         }
+        // The app's own test of the driver in use failed: said before the run,
+        // not after a black screen (DriverGate).
+        if (gateOnDriver { startGame(title, launchData, level) }) return
         // A second controller means a second player can join (split-screen
         // Spec Ops / multiplayer); the touch controls and the first controller
         // are both player one. Warn once: two viewports cost frames and heat.
@@ -1038,6 +1250,7 @@ class MainActivity : AppCompatActivity() {
     private fun showDetail(title: String, text: String) {
         detailTitle.text = title
         detailText.text = text
+        detailScroll.scrollTo(0, 0)
         detailIsPlay = false
     }
 
@@ -1302,7 +1515,7 @@ class MainActivity : AppCompatActivity() {
                                 }?.optString("browser_download_url") ?: ""
                             val notes = release.optString("body")
                             offered = true
-                            runOnUiThread { showUpdateDialog(tag, page, apkUrl, notes, installed, code) }
+                            runOnUiThread { whenGraphicsSettled { showUpdateDialog(tag, page, apkUrl, notes, installed, code) } }
                         }
                         break
                     }

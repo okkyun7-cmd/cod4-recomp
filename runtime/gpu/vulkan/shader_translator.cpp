@@ -20,9 +20,69 @@ namespace pwl = vk::pwl;
 
 namespace
 {
+    // MW2_DEBUG_PS=<hash>:<instruction>:<register>:<mode>[:<scale>[:<bias>]]: the pixel program with that hash
+    // exports rN (as it stands after the instruction) in place of its colour, alpha kept. Mode: up to three
+    // components (xyz, www, x), or `nan` for the flags (isnan, isinf, abs over one) of the whole register.
+    struct DebugCapture
+    {
+        bool on = false;
+        uint64_t hash = 0;
+        uint32_t instruction = 0, reg = 0;
+        bool flags = false;
+        uint32_t swizzle[3]{ 0, 1, 2 };
+        float scale = 1.0f, bias = 0.0f;
+    };
+
+    const DebugCapture& DebugConfig()
+    {
+        static const DebugCapture config = [] {
+            DebugCapture c;
+#if defined(MW2_DIAGNOSTICS) && MW2_DIAGNOSTICS == 0
+            return c;   // a build without diagnostics takes no such switch from the environment
+#endif
+            const char* text = std::getenv("MW2_DEBUG_PS");
+            if (!text) return c;
+            char mode[16]{};
+            unsigned long long hash = 0;
+            unsigned instruction = 0, reg = 0;
+            float scale = 1.0f, bias = 0.0f;
+            const int got = std::sscanf(text, "%llx:%u:%u:%15[a-z]:%f:%f", &hash, &instruction, &reg, mode, &scale, &bias);
+            if (got < 4) return c;
+            c.on = true;
+            c.hash = hash;
+            c.instruction = instruction;
+            c.reg = reg;
+            c.scale = got >= 5 ? scale : 1.0f;
+            c.bias = got >= 6 ? bias : 0.0f;
+            if (!std::strcmp(mode, "nan")) c.flags = true;
+            else
+            {
+                const size_t n = std::strlen(mode);
+                for (uint32_t i = 0; i < 3; i++)
+                {
+                    const char ch = mode[std::min<size_t>(i, n ? n - 1 : 0)];
+                    c.swizzle[i] = ch == 'y' ? 1 : ch == 'z' ? 2 : ch == 'w' ? 3 : 0;
+                }
+            }
+            return c;
+        }();
+        return config;
+    }
+
+    uint64_t DebugProgramHash(const uint32_t* words, size_t count)
+    {
+        uint64_t hash = 1469598103934665603ull;
+        for (size_t i = 0; i < count; i++) { hash ^= words[i]; hash *= 1099511628211ull; }
+        return hash;
+    }
+}
+
+namespace
+{
     constexpr uint32_t kExecutionModelVertex = 0;
     constexpr uint32_t kExecutionModelFragment = 4;
     constexpr uint32_t kExecutionModeOriginUpperLeft = 7;
+    constexpr uint32_t kExecutionModeDepthReplacing = 12;
     constexpr uint32_t kFunctionControlNone = 0;
     constexpr uint32_t kLoopControlNone = 0;
     // The Android port marks the dispatcher's loop as not to be unrolled; the
@@ -55,7 +115,8 @@ namespace
         Translator(shader::Type type, const uint32_t* words, size_t count, bool scaled,
                    shader::PixelRecord record, shader::PixelConstants constants,
                    shader::VertexOrder order, shader::VertexArena arena, shader::PixelArena pixels,
-                   uint32_t readBack, bool finitePosition, bool untested, bool relaxed)
+                   uint32_t readBack, bool finitePosition, bool untested, bool relaxed, uint32_t images,
+                   bool unclipped, uint32_t paramGen)
             : m_type(type), m_words(words), m_count(count), m_scaled(scaled),
               m_waterfall(type == shader::Type::Pixel && record == shader::PixelRecord::Subgroup),
               m_uniformConstants(type == shader::Type::Pixel && constants == shader::PixelConstants::Uniform),
@@ -64,8 +125,14 @@ namespace
               m_pixelTexels(pixels == shader::PixelArena::Texels),
               m_readBack(type == shader::Type::Pixel ? readBack : 0),
               m_finitePosition(type == shader::Type::Vertex && finitePosition),
+              m_unclipped(type == shader::Type::Vertex && unclipped),
               m_untested(type == shader::Type::Pixel && untested),
-              m_relaxed(type == shader::Type::Pixel && relaxed) {}
+              m_paramGen(type == shader::Type::Pixel && paramGen < kInterpolatorCount ? paramGen : shader::kNoParamGen),
+              m_relaxed(type == shader::Type::Pixel && relaxed),
+              m_images(images)
+        {
+            m_debug = type == shader::Type::Pixel && DebugConfig().on && DebugConfig().hash == DebugProgramHash(words, count);
+        }
 
         shader::Translation Run();
 
@@ -92,6 +159,7 @@ namespace
         Id RecordWord(uint32_t index);
         Id RecordFloat(uint32_t index);
         Id RecordTexel(uint32_t texel);
+        void EmitParamGen();
         Id FetchConstantWord(uint32_t pair, uint32_t word);
         Id ArenaWord(Id dword);
         Id ArenaFloat4(Id vec4);
@@ -182,12 +250,20 @@ namespace
         // transform: any component a NaN, and the vertex is put far outside
         // the clip volume (shader::Translate's finitePosition).
         bool m_finitePosition;
+        // A vertex program whose depth is kept inside the clip volume
+        // (shader::Translate's unclipped): clamped, where the title has clipping off.
+        bool m_unclipped;
         // A pixel program without the alpha test (shader::Translate's
         // untested): no discard but the microcode's own.
         bool m_untested;
+        // The temporary a pixel program's generated parameter goes in
+        // (shader::Translate's paramGen), or kNoParamGen.
+        uint32_t m_paramGen;
         // A pixel program whose colour arithmetic may be done in sixteen
         // bits (shader::Translate's relaxed): what m_precise leaves out.
         bool m_relaxed;
+        // The length of set 1's image arrays (shader::Translate's images).
+        uint32_t m_images;
         // Which instructions may be worked out in sixteen bits, by their
         // place in the program (FindPrecise), and whether the one being
         // translated is one: its results are decorated then (Relax).
@@ -250,6 +326,14 @@ namespace
         Id m_interpolators[kInterpolatorCount]{};
         Id m_pointSize = 0;
         Id m_colours[4]{};
+        // A pixel program that exports its depth (the x of export 61): gl_FragDepth, the
+        // pixel's own position, and the depth as the program has it so far, a function
+        // variable -- the rasteriser's until an export runs -- written to gl_FragDepth once,
+        // at the program's end.
+        Id m_fragDepth = 0, m_fragCoord = 0, m_depth = 0;
+        Id m_frontFacing = 0;           // gl_FrontFacing, for the generated parameter
+        bool m_debug = false;           // MW2_DEBUG_PS names this program
+        Id m_debugValue = 0;            // the register it captures, a function variable
         bool m_textures[32]{};          // the slots sampled
         Id m_textureTypes[32]{};        // the sampled image a slot's fetches go through
         Id m_textureImageTypes[32]{};   // and the image behind it
@@ -476,6 +560,8 @@ namespace
                 needed = true;
                 scalarPrecise = false;
             }
+            // What decides whether there is a pixel, or which way the program goes.
+            if (op.VectorActs()) needed = true;
             relax[now.at / 3] = !needed;
             if (needed)
                 for (uint32_t s = 1; s <= 3; s++)
@@ -986,7 +1072,7 @@ namespace
                 return variable;
             };
             if (!m_imageArrays[kind])
-                m_imageArrays[kind] = declare(image, bindings::kImageCount, bindings::kImages,
+                m_imageArrays[kind] = declare(image, m_images, bindings::kImages,
                                               kind == 2 ? "volumes" : kind == 1 ? "cubes" : "images");
             if (!m_samplers)
                 m_samplers = declare(m_module.Sampler(), bindings::kSamplerCount,
@@ -1071,6 +1157,23 @@ namespace
                              { m_colours[i], uint32_t(Decoration::Location), i });
                 m_entryInterface.push_back(m_colours[i]);
             }
+            const auto builtIn = [&](StorageClass storage, Id type, BuiltIn which) {
+                const Id variable = m_module.Allocate();
+                Module::Emit(m_module.Declarations(), Op::Variable,
+                             { m_module.Pointer(storage, type), variable, uint32_t(storage) });
+                Module::Emit(m_module.Decorations(), Op::Decorate,
+                             { variable, uint32_t(Decoration::BuiltIn), uint32_t(which) });
+                m_entryInterface.push_back(variable);
+                return variable;
+            };
+            // And the depth, where the program exports one: gl_FragDepth takes the
+            // rasteriser's place in the depth test and the depth write.
+            if (m_result.writesDepth) m_fragDepth = builtIn(StorageClass::Output, m_float, BuiltIn::FragDepth);
+            // The pixel's own position, for that and for the generated parameter.
+            const bool generated = m_paramGen != shader::kNoParamGen;
+            if (m_result.writesDepth || generated)
+                m_fragCoord = builtIn(StorageClass::Input, m_float4, BuiltIn::FragCoord);
+            if (generated) m_frontFacing = builtIn(StorageClass::Input, m_bool, BuiltIn::FrontFacing);
         }
     }
 
@@ -1266,6 +1369,55 @@ namespace
     Id Translator::RecordFloat(uint32_t index)
     {
         return Emit(Op::Bitcast, m_float, { RecordWord(index) });
+    }
+
+    // The generated parameter, stored in its temporary before the program's
+    // first instruction, as Xenia builds it (BSD-3; spirv_shader_translator.cc
+    // and dxbc_shader_translator.cc, StartPixelShader):
+    //   x  the pixel's column on the title's surface; negative, nought
+    //      included, on a polygon's back face
+    //   y  its row; negative on a point
+    //   z  nought; negative on a line
+    //   w  nought
+    // The position is the image's pixel rounded down, then taken to the
+    // title's pixels (the record's bindings::kRecordParamGen): under a
+    // scale it is a title's pixel and how far into it, so a fetch at it
+    // reads the larger copy's own texel, and with more samples than one it
+    // is the pixel's whichever sample is shaded. On a point the console has
+    // the sprite's coordinates in z and w; points are a pixel each here
+    // (kExportPointSize), and those stay nought.
+    void Translator::EmitParamGen()
+    {
+        const auto word = [&](uint32_t index) {
+            return m_pixelTexels ? Emit(Op::CompositeExtract, m_uint, { RecordTexel(index / 4), index % 4 })
+                                 : RecordWord(index);
+        };
+        const Id flags = word(bindings::kRecordParamGen + 2);
+        const Id none = m_module.ConstantU(0), sign = m_module.ConstantU(0x80000000u);
+        const auto is = [&](uint32_t flag) {
+            return Emit(Op::INotEqual, m_bool,
+                        { Emit(Op::BitwiseAnd, m_uint, { flags, m_module.ConstantU(flag) }), none });
+        };
+        // The sign bit and not a negation: a column or a row of nought has it too.
+        const auto signedBy = [&](Id magnitude, Id negative) {
+            return Emit(Op::Bitcast, m_float,
+                        { Emit(Op::BitwiseOr, m_uint, { Emit(Op::Bitcast, m_uint, { magnitude }),
+                                                        Emit(Op::Select, m_uint, { negative, sign, none }) }) });
+        };
+        const Id coordinates = Emit(Op::Load, m_float4, { m_fragCoord });
+        Id place[2];
+        for (uint32_t i = 0; i < 2; i++)
+            place[i] = Emit(Op::FMul, m_float,
+                            { Glsl450(Glsl::Floor, m_float, { Emit(Op::CompositeExtract, m_float, { coordinates, i }) }),
+                              Emit(Op::Bitcast, m_float, { word(bindings::kRecordParamGen + i) }) });
+        const Id back = Emit(Op::LogicalAnd, m_bool,
+                             { is(bindings::kParamGenPolygonal),
+                               Emit(Op::LogicalNot, m_bool, { Emit(Op::Load, m_bool, { m_frontFacing }) }) });
+        const Id zero = m_module.ConstantF(0.0f);
+        const Id value = Emit(Op::CompositeConstruct, m_float4,
+                              { signedBy(place[0], back), signedBy(place[1], is(bindings::kParamGenPoint)),
+                                signedBy(zero, is(bindings::kParamGenLine)), zero });
+        Module::Emit(m_module.Code(), Op::Store, { TempPointer(m_module.ConstantS(int32_t(m_paramGen))), value });
     }
 
     Id Translator::ArenaWord(Id dword)
@@ -1467,7 +1619,29 @@ namespace
         else
         {
             if (dest < 4) target = m_colours[dest];
-            else if (dest == kExportDepth) { Fail("depth export", dest); return; }
+            else if (dest == kExportDepth)
+            {
+                // The depth is the export's x alone, from whichever half writes it or the
+                // literal the masks stand for. It is what the depth buffer takes, a fraction
+                // of its range, not a clip-space z: kept 0 to 1 whatever the instruction's
+                // own clamp says, a NaN at 0, as Xenia has it. Advanced Warfare's
+                // `dof_depthhack` (B0152EA4B37DCB0B, drawn the moment the player aims with
+                // the depth of field on) exports saturate(z / w * c.y + c.x) so and nothing
+                // to the colour; refused here, every draw of it was skipped.
+                Id depth = 0;
+                if (op.VectorResultMask() & 1) { if (vectorResult) depth = Component(vectorResult, 0); }
+                else if (op.ScalarResultMask() & 1) { if (scalarResult) depth = Component(scalarResult, 0); }
+                else if (op.ConstantOneMask() & 1) depth = m_module.ConstantF(1.0f);
+                else if (op.ConstantZeroMask() & 1) depth = m_module.ConstantF(0.0f);
+                if (!depth) return;
+                depth = Glsl450(Glsl::NClamp, m_float,
+                                { depth, m_module.ConstantF(0.0f), m_module.ConstantF(1.0f) });
+                if (m_condition)
+                    depth = Emit(Op::Select, m_float,
+                                 { m_condition, depth, Emit(Op::Load, m_float, { m_depth }) });
+                Module::Emit(m_module.Code(), Op::Store, { m_depth, depth });
+                return;
+            }
             else
             {
                 // A pixel shader has four colour outputs and depth. An export to anything else
@@ -1806,9 +1980,17 @@ namespace
         m_relax = m_relaxThis;
 
         // The vector unit carries no state between instructions, so a fully masked
-        // operation need not be built. The scalar unit does, so it always runs.
+        // operation need not be built -- unless it is a kill or a predicate push, which
+        // discard the pixel and set the predicate with nowhere to write: `clip()` and the
+        // test of an `if` are compiled so. Left unbuilt, the pixels World at War's sea
+        // discards past its fade distance were written black (its program jumps over the
+        // body there and ends in a `kill_gt` with no destination), and a predicate a push
+        // was to set stayed what it was. The scalar unit carries its result on, so it
+        // always runs.
+        const bool written = op.IsExport() ? op.VectorResultMask() != 0 : op.VectorWriteMask() != 0;
+        if (!written && op.VectorActs()) m_result.unwrittenActs++;
         Id vectorResult = 0;
-        if (op.IsExport() ? op.VectorResultMask() != 0 : op.VectorWriteMask() != 0)
+        if (written || op.VectorActs())
         {
             vectorResult = VectorOperation(op);
             if (op.VectorClamp())
@@ -2103,28 +2285,25 @@ namespace
             const uint32_t constant = op.VertexFetchSlot();
             if (constant >= bindings::kFetchSlots) { Fail("vertex fetch constant", constant); return; }
 
-            // The renderer's copy of dword 0 (WriteConstants): the address of
-            // its copy of the data in dwords, and below it, where the
-            // register has a two-bit type, the endianness of dword 1 -- one
-            // load for both. Vertex data is not always stored 8-in-32: a
-            // mesh with 16-bit positions is 8-in-16, and swapping it as if
-            // it were whole dwords exchanges the halves of every pair, which
-            // stretches triangles across the level. Where the renderer made
-            // the exchange as it copied, those two bits are zero and unread.
-            // The entry of the vertex's draw table holds it where a vertex
-            // program reads that as texels (HeaderWord).
+            // The renderer's copy of dword 0 (WriteConstants): the biased BYTE
+            // address of vertex zero, and in its low two bits the endianness of
+            // dword 1 -- one load for both. Vertex data is not always stored
+            // 8-in-32: a mesh with 16-bit positions is 8-in-16, and swapping it
+            // as if it were whole dwords exchanges the halves of every pair,
+            // which stretches triangles across the level. Where the renderer
+            // made the exchange as it copied, those two bits are zero and
+            // unread. The entry of the vertex's draw table holds it where a
+            // vertex program reads that as texels (HeaderWord).
             Id word0 = m_texels ? HeaderWord(uint8_t(constant)) : 0;
             if (!word0) word0 = FetchConstantWord(constant, 0);
-            // Where the program fetches this constant's data as texels of
-            // four dwords (Translation::vertexFetchTexels) the data starts
-            // at a multiple of four and a vertex is a whole number of them
-            // long, so the vertex starts at a texel: which, for this fetch
-            // and the mini fetches after it. Otherwise the dword it starts
-            // at, each instruction where it was before there were texels: a
-            // module that differs in nothing but their order is another
-            // module to a driver's pipeline cache.
+            // Keep the base in bytes until the vertex displacement has been
+            // added. A copied high-index window may have a negative biased
+            // base; shifting it first loses the wrap and reads 4 GB beyond
+            // the arena on drivers that form storage-buffer addresses in 64
+            // bits. Byte addition wraps explicitly before either access path
+            // converts the address to dwords or texels (vertex_window.h).
             m_fetchTexels = (m_result.vertexFetchTexels[constant / 32] >> (constant % 32)) & 1;
-            const Id base = m_fetchTexels ? 0 : Emit(Op::ShiftRightLogical, m_uint, { word0, m_module.ConstantU(2) });
+            const Id strideBytes = m_module.ConstantU(op.Stride() * 4);
             if (m_exchange)
                 Module::Emit(m_module.Code(), Op::Store,
                              { m_lastFetchEndian, Emit(Op::BitwiseAnd, m_uint, { word0, m_module.ConstantU(3) }) });
@@ -2134,19 +2313,18 @@ namespace
             Id source = LoadTemp(op.SourceRegister());
             Id indexFloat = Component(source, op.SourceComponent());
             Id index = Emit(Op::ConvertFToU, m_uint, { indexFloat });
+            const Id vertexBytes = Emit(Op::IAdd, m_uint,
+                { word0, Emit(Op::IMul, m_uint, { index, strideBytes }) });
             if (m_fetchTexels)
             {
-                m_dataTexel = Emit(Op::IAdd, m_uint,
-                    { Emit(Op::ShiftRightLogical, m_uint, { word0, m_module.ConstantU(4) }),
-                      Emit(Op::IMul, m_uint, { index, m_module.ConstantU(op.Stride() / 4) }) });
+                m_dataTexel = Emit(Op::ShiftRightLogical, m_uint, { vertexBytes, m_module.ConstantU(4) });
                 m_dataTexels.clear();
             }
             else
             {
-                Id stride = m_module.ConstantU(op.Stride());
                 Module::Emit(m_module.Code(), Op::Store,
-                             { m_lastFetchBase, Emit(Op::IAdd, m_uint,
-                                 { base, Emit(Op::IMul, m_uint, { index, stride }) }) });
+                             { m_lastFetchBase, Emit(Op::ShiftRightLogical, m_uint,
+                                 { vertexBytes, m_module.ConstantU(2) }) });
             }
         }
         if (!m_haveFetchBase) { Fail("mini vertex fetch with no preceding full fetch", 0); return; }
@@ -2185,7 +2363,9 @@ namespace
         WriteFetchResult(op, components, count);
     }
 
-    // The screen-space derivatives a shader uses to pick a mip level itself.
+    // getGradients: how fast two values change from one pixel to the next, for
+    // a program that picks a mip level itself, hands a later fetch its
+    // gradients, or builds the frame of a normal map out of them.
     void Translator::TranslateGetGradients(const Fetch& op)
     {
         // A vertex shader has no screen-space derivatives, and the hardware has
@@ -2197,11 +2377,21 @@ namespace
             WriteFetchResult(op, components, 4);
             return;
         }
+        // The instruction names two components of its source, as a fetch
+        // names its coordinates, and answers with each one's change across
+        // the screen and then down it: (d/dx a, d/dy a, d/dx b, d/dy b);
+        // Xenia's ucode.h has it as "XZ = ddx(source.xy), YW = ddy(source.xy)".
+        // It was read here as x and y of the register whatever was named,
+        // with the two middle answers changed about: (d/dx x, d/dx y, d/dy x,
+        // d/dy y). A program that takes a texture's gradients as two vectors
+        // then had d(u)/dy where d(v)/dx belongs and the reverse, which is
+        // the same thing only where the texture lies square to the screen.
         Id source = LoadTemp(op.SourceRegister());
-        Id x = Component(source, 0), y = Component(source, 1);
+        const uint32_t swizzle = op.TextureSourceSwizzle();
+        Id a = Component(source, swizzle & 3), b = Component(source, (swizzle >> 2) & 3);
         Id components[4] = {
-            Emit(Op::DPdx, m_float, { x }), Emit(Op::DPdx, m_float, { y }),
-            Emit(Op::DPdy, m_float, { x }), Emit(Op::DPdy, m_float, { y }),
+            Emit(Op::DPdx, m_float, { a }), Emit(Op::DPdy, m_float, { a }),
+            Emit(Op::DPdx, m_float, { b }), Emit(Op::DPdy, m_float, { b }),
         };
         WriteFetchResult(op, components, 4);
     }
@@ -2969,6 +3159,8 @@ namespace
             m_relaxThis = m_relaxAt[at / 3] != 0;
             if (cf.IsFetch(n)) TranslateFetch({ m_words[at], m_words[at + 1], m_words[at + 2] });
             else               TranslateAlu({ m_words[at], m_words[at + 1], m_words[at + 2] });
+            if (m_debug && cf.Address() + n == DebugConfig().instruction)
+                Module::Emit(m_module.Code(), Op::Store, { m_debugValue, LoadTemp(DebugConfig().reg) });
         }
         m_condition = 0;
         SetPcTo(cf.IsEnd() ? stop : next);
@@ -3166,6 +3358,9 @@ namespace
         if (m_type == shader::Type::Pixel)
             Module::Emit(m_module.ExecutionModes(), Op::ExecutionMode,
                          { entry, kExecutionModeOriginUpperLeft });
+        if (m_fragDepth)
+            Module::Emit(m_module.ExecutionModes(), Op::ExecutionMode,
+                         { entry, kExecutionModeDepthReplacing });
 
         Module::Emit(m_module.Code(), Op::Function,
                      { m_void, entry, kFunctionControlNone, functionType });
@@ -3184,12 +3379,28 @@ namespace
         Module::Emit(m_module.Code(), Op::Variable,
                      { pointer, m_temps, uint32_t(StorageClass::Function), m_module.ConstantNull(temps) });
         Module::EmitString(m_module.Debug(), Op::Name, { m_temps }, "r");
+        if (m_debug)
+        {
+            const Id debugPointer = m_module.Pointer(StorageClass::Function, m_float4);
+            m_debugValue = m_module.Allocate();
+            Module::Emit(m_module.Code(), Op::Variable,
+                         { debugPointer, m_debugValue, uint32_t(StorageClass::Function),
+                           m_module.ConstantNull(m_float4) });
+        }
 
         Id boolPointer = m_module.Pointer(StorageClass::Function, m_bool);
         m_predicate = m_module.Allocate();
         Module::Emit(m_module.Code(), Op::Variable,
                      { boolPointer, m_predicate, uint32_t(StorageClass::Function),
                        m_module.ConstantFalseValue() });
+        if (m_fragDepth)
+        {
+            m_depth = m_module.Allocate();
+            Module::Emit(m_module.Code(), Op::Variable,
+                         { m_module.Pointer(StorageClass::Function, m_float), m_depth,
+                           uint32_t(StorageClass::Function) });
+            Module::EmitString(m_module.Debug(), Op::Name, { m_depth }, "depth");
+        }
 
         EmitSequencerState();
 
@@ -3294,12 +3505,17 @@ namespace
         if (m_type == shader::Type::Pixel)
         {
             for (uint32_t i = 0; i < kInterpolatorCount; i++)
-                if (m_interpolators[i])
+                if (m_interpolators[i] && i != m_paramGen)
                 {
                     Id value = Emit(Op::Load, m_float4, { m_interpolators[i] });
                     Module::Emit(m_module.Code(), Op::Store,
                                  { TempPointer(m_module.ConstantS(int32_t(i))), value });
                 }
+            // The depth is the pixel's own until the program exports one.
+            if (m_fragDepth)
+                Module::Emit(m_module.Code(), Op::Store,
+                             { m_depth, Emit(Op::CompositeExtract, m_float,
+                                             { Emit(Op::Load, m_float4, { m_fragCoord }), 2 }) });
         }
         if (m_type == shader::Type::Pixel && !m_waterfall)
             m_record = Emit(Op::Load, m_uint, { m_recordInput });
@@ -3333,6 +3549,7 @@ namespace
             // record words are loaded no earlier (PlaceRecordLoads).
             Module::Emit(m_module.Code(), Op::Label, { pass });
         }
+        if (m_paramGen != shader::kNoParamGen) EmitParamGen();
 
         // The sequencer is a program counter over the control flow list, and Xenos
         // jumps, calls and loops move it arbitrarily. Rather than recover structured
@@ -3481,6 +3698,37 @@ namespace
             Module::Emit(m_module.Code(), Op::Branch, { header });
             Module::Emit(m_module.Code(), Op::Label, { merge });
             m_block = kAfterLoop;
+        }
+
+        // MW2_DEBUG_PS: the captured register in place of the colour, alpha kept.
+        if (m_debug && m_colours[0])
+        {
+            const DebugCapture& debug = DebugConfig();
+            const Id value = Emit(Op::Load, m_float4, { m_debugValue });
+            Id shown[3];
+            if (debug.flags)
+            {
+                const Id one = m_module.ConstantF(1.0f), zero = m_module.ConstantF(0.0f);
+                const Id nan = Emit(Op::Any, m_bool, { Emit(static_cast<Op>(156), m_bool4, { value }) });
+                const Id inf = Emit(Op::Any, m_bool, { Emit(static_cast<Op>(157), m_bool4, { value }) });
+                const Id big = Emit(Op::Any, m_bool,
+                                    { Emit(Op::FOrdGreaterThan, m_bool4,
+                                           { Glsl450(Glsl::FAbs, m_float4, { value }), Splat(1.0f) }) });
+                shown[0] = Emit(Op::Select, m_float, { nan, one, zero });
+                shown[1] = Emit(Op::Select, m_float, { inf, one, zero });
+                shown[2] = Emit(Op::Select, m_float, { big, one, zero });
+            }
+            else
+            {
+                for (uint32_t i = 0; i < 3; i++)
+                    shown[i] = Emit(Op::FAdd, m_float,
+                                    { Emit(Op::FMul, m_float, { Component(value, debug.swizzle[i]),
+                                                                m_module.ConstantF(debug.scale) }),
+                                      m_module.ConstantF(debug.bias) });
+            }
+            const Id original = Emit(Op::Load, m_float4, { m_colours[0] });
+            Module::Emit(m_module.Code(), Op::Store,
+                         { m_colours[0], BuildVector(shown[0], shown[1], shown[2], Component(original, 3)) });
         }
 
         // The alpha test, folded into the same discard. The three comparison
@@ -3655,12 +3903,25 @@ namespace
                                       { Emit(Op::CompositeExtract, m_float,
                                              { ndc, component + 2 }), w }) });
             };
+            // The console clips nothing where the title turned clipping off, and clamps the
+            // depth to the viewport's range; here a depth outside 0..w is outside the clip
+            // volume and takes the primitive with it. D3D's Clear draws the strips round
+            // the tiles it clears whole at a depth a rounding below nought (-3.7e-9): not
+            // one of them was drawn. Only the programs built for such draws (unclipped).
+            Id depth = Emit(Op::CompositeExtract, m_float, { value, 2 });
+            if (m_unclipped)
+            {
+                const Id zero = m_module.ConstantF(0.0f);
+                depth = Glsl450(Glsl::FClamp, m_float, { depth, zero, Glsl450(Glsl::FMax, m_float, { w, zero }) });
+            }
             Module::Emit(m_module.Code(), Op::Store,
-                         { m_position,
-                           Emit(Op::CompositeConstruct, m_float4,
-                                { term(0), term(1),
-                                  Emit(Op::CompositeExtract, m_float, { value, 2 }), w }) });
+                         { m_position, Emit(Op::CompositeConstruct, m_float4, { term(0), term(1), depth, w }) });
         }
+
+        // The depth the program exported, in the rasteriser's place.
+        if (m_fragDepth)
+            Module::Emit(m_module.Code(), Op::Store,
+                         { m_fragDepth, Emit(Op::Load, m_float, { m_depth }) });
 
         // The discard any kill asked for, now that OpKill can terminate a block
         // without breaking the switch. A straight-line program defers it too,
@@ -3714,10 +3975,11 @@ namespace
 shader::Translation shader::Translate(Type type, const uint32_t* words, size_t count,
                                       bool scaled, PixelRecord record, PixelConstants constants,
                                       VertexOrder order, VertexArena arena, PixelArena pixels, uint32_t readBack,
-                                      bool finitePosition, bool untested, bool relaxed)
+                                      bool finitePosition, bool untested, bool relaxed, uint32_t images,
+                                      bool unclipped, uint32_t paramGen)
 {
     Translator translator(type, words, count, scaled, record, constants, order, arena, pixels, readBack,
-                          finitePosition, untested, relaxed);
+                          finitePosition, untested, relaxed, images, unclipped, paramGen);
     return translator.Run();
 }
 

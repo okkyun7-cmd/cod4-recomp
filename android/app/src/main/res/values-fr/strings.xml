@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s est incomplet : copiez-le à nouveau depuis votre console.</string>
     <string name="dlc_check_other_game">%1$s est destiné à un autre jeu (%2$s), pas à celui-ci.</string>
     <string name="dlc_check_other_kind">%1$s n\'est ni un pack de cartes ni une mise à jour de ce jeu.</string>
+    <string name="dlc_check_wrong_update">%1$s est la mise à jour du titre %2$d, mais cette application a besoin de la mise à jour du titre %3$d (le fichier nommé %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s est une mise à jour du titre. Ce jeu n\'en a besoin d\'aucune : il utilise le disque tel quel, laissez donc la mise à jour de côté.</string>
     <string name="dlc_check_not_a_package">%1$s n\'est pas un paquet provenant du disque dur d\'une console.</string>
     <string name="dlc_check_twice">%1$s est présent deux fois ; la copie la plus récente est utilisée.</string>
+    <string name="dlc_unusable">%1$s figure dans la liste, mais n\'a pas pu être utilisé : %2$s. Copiez-le à nouveau depuis votre console.</string>
+    <string name="dlc_unusable_table">sa table de fichiers est illisible</string>
+    <string name="dlc_unusable_file">%1$s dépasse la fin du paquet</string>
     <string name="aw_install_disc_needed">Le disque du jeu est prêt. Choisissez maintenant l\'image du second disque, le disque d\'installation : le jeu a aussi besoin de ses fichiers.</string>
     <string name="aw_game_disc_needed">Le disque d\'installation est prêt. Choisissez maintenant l\'image du disque du jeu.</string>
     <string name="install_failed">L\'installation n\'a pas abouti :\n%1$s</string>
@@ -175,9 +180,12 @@
     <string name="advanced_graphics_hint">Chaque réglage d\'un préréglage séparément : résolution, limite d\'images par seconde, ombres du soleil, multiplicateur de rendu, résolution dynamique et pilote graphique. En modifier un fait passer le préréglage sur Personnalisé.</string>
     <string name="section_advanced">Graphismes avancés</string>
     <string name="advanced_intro">La résolution, la limite d\'images par seconde et les ombres du soleil peuvent aussi être modifiées dans le menu du jeu en cours de partie, avec effet immédiat. Le multiplicateur de rendu, la résolution dynamique et le pilote graphique prennent effet au prochain lancement du jeu.</string>
+    <string name="advanced_intro_mali">La limite d\'images par seconde et les ombres du soleil peuvent aussi être modifiées dans le menu du jeu en cours de partie, avec effet immédiat. L\'échelle de résolution (sur cette puce, elle règle la taille de la scène 3D), le multiplicateur de rendu, la résolution dynamique et le pilote graphique prennent effet au prochain lancement du jeu.</string>
     <string name="advanced_back">Retour aux graphismes</string>
     <string name="resolution">Échelle de résolution : %1$d %%</string>
     <string name="resolution_hint">La part des pixels de l\'écran utilisée pour créer l\'image ; l\'écran l\'agrandit ensuite. De 60 à 75 % imite l\'image d\'origine de la console.</string>
+    <string name="resolution_mali">Échelle de résolution (scène 3D) : %1$d %%</string>
+    <string name="resolution_hint_mali">Sur cette puce graphique (un Mali), ce réglage détermine la taille de la scène 3D et non celle de toute l\'image : la largeur maximale à laquelle la scène est dessinée. Tant que vous ne touchez pas au curseur, la scène est dessinée comme avant : entière, réduite seulement quand la puce graphique prend du retard. Les valeurs plus basses la font démarrer plus petite, jusqu\'à 35 %. Les menus et le HUD restent nets. Nécessite de redémarrer le jeu.</string>
     <string name="render_scale">Multiplicateur de rendu : %1$dx</string>
     <string name="render_scale_hint">Affiche tout deux ou trois fois plus large et plus haut que la console, pour des contours plus nets, avec deux à quatre fois plus de travail pour la puce graphique. Nécessite de redémarrer le jeu.</string>
     <string name="scene">Résolution dynamique : %1$s</string>
@@ -221,6 +229,8 @@
     <string name="sun_shadows_hint">Les ombres projetées par le soleil coûtent un cinquième d\'image ou plus. Auto les affiche si une demi-minute de jeu a tenu la fréquence d\'images avec de la marge ; Activé les garde au prix d\'une fréquence plus basse ; Désactivé ne les affiche jamais.</string>
     <string name="small_gpu">Mode petite puce graphique : %1$s</string>
     <string name="small_gpu_hint">Pour les téléphones et consoles portables dotés d\'une petite puce graphique. Le jeu dessine une image plus petite, menus et HUD compris, et l\'écran l\'agrandit : plus douce et plus rapide. Auto l\'active avec une puce Mali à un ou deux cœurs. Il prend effet au prochain démarrage du jeu.</string>
+    <string name="picture_shape">Format de l\'image : %1$s</string>
+    <string name="picture_shape_hint">16:9 est l\'image de la console. 4:3 est le mode 4:3 propre au jeu : ses menus, son HUD et son champ de vision sont conçus pour un écran 4:3, et l\'image s\'affiche entre des bandes noires sur les côtés (étirée jusqu\'aux bords quand Remplir l\'écran est activé). Il prend effet au prochain démarrage du jeu.</string>
     <string name="depth_of_field">Profondeur de champ : %1$s</string>
     <string name="depth_of_field_hint">Le flou du jeu sur ce qui n\'est pas net, par exemple ce qui est près de vous quand vous visez dans un viseur. Désactivé le retire : une à deux millisecondes de puce graphique par image là où une scène l\'utilise, et une image plus nette.</string>
     <string name="menu_depth_of_field">Profondeur de champ</string>
@@ -282,6 +292,8 @@
     </string-array>
     <string name="gyro_hint">Tourner le téléphone fait tourner la vue, en plus de votre doigt ou du stick d\'une manette : latéralement comme une aiguille de boussole, haut et bas en inclinant le bord supérieur. En visant : seulement tant que Viser est maintenu.</string>
     <string name="gyro_sensitivity">Sensibilité du gyroscope : %1$.2f×</string>
+    <string name="invert_gyro_horizontal">Gyroscope : inverser le regard gauche/droite</string>
+    <string name="invert_gyro_hint">N\'inverse que la gauche et la droite du gyroscope, en plus des deux réglages ci-dessus (qui s\'appliquent ensemble au doigt et au gyroscope). Pour une console dont le gyroscope tourne la vue du mauvais côté en latéral : on tourne la console vers la droite et la vue part à gauche, alors que le haut et le bas sont corrects, comme sur la Retroid Pocket Flip 2. Désactivé par défaut.</string>
     <string name="gyro_missing">Cet appareil n\'a pas de gyroscope lisible par l\'app.</string>
     <string name="edit_controls_where">Les commandes tactiles se modifient dans le jeu : mettez en pause et choisissez « Modifier les commandes ».</string>
     <string name="forget_install">Oublier les fichiers installés</string>
@@ -409,12 +421,18 @@
     <string name="menu">Menu</string>
     <string name="resume">Reprendre</string>
     <string name="edit_controls">Modifier les commandes</string>
+    <string name="menu_button">Bouton Menu</string>
+    <string name="menu_button_shown">Affiché</string>
+    <string name="menu_button_hidden">Masqué</string>
+    <string name="menu_button_hint">Désactivé masque le bouton Menu en haut à droite du jeu. Pour ouvrir alors le menu, appuyez sur ◀◀ et ▶ ensemble à l\'écran, sur Select et Start ensemble à la manette, ou utilisez Retour.</string>
+    <string name="menu_hidden_notice">Menu masqué. Pour l\'ouvrir, appuyez sur ◀◀ et ▶ ensemble (Select + Start à la manette) ou utilisez Retour.</string>
     <string name="edit_controls_short">Modifier</string>
     <string name="menu_graphics">Graphismes</string>
     <string name="menu_gamepad">Manettes physiques</string>
     <string name="menu_bots">Bots dans mes parties</string>
     <string name="menu_bots_none">Aucun</string>
     <string name="menu_resolution">Échelle de résolution</string>
+    <string name="menu_resolution_mali">Échelle de résolution (scène 3D)</string>
     <string name="menu_percent">%1$d %%</string>
     <string name="menu_sharpening">Netteté</string>
     <string name="menu_fps_limit">Limite d\'images par seconde</string>
@@ -468,6 +486,9 @@
     <string name="picture_wrong_title">L’image est-elle anormale ?</string>
     <string name="picture_noise">Le jeu tourne, mais depuis 20 secondes son image ressemble à du bruit.</string>
     <string name="picture_flat">Le jeu tourne, mais depuis une minute l’écran est d’une seule couleur.</string>
+    <string name="title_stopped_title">Le jeu s’est arrêté</string>
+    <string name="title_stopped_message">Le jeu s’est arrêté pendant son démarrage : depuis une minute l’écran est d’une seule couleur, et le jeu lui-même n’avance plus depuis %1$d secondes. Ce n’est pas le pilote graphique, et un autre pilote n’y changera rien.\n\nÀ faire : relancer le jeu. S’il s’arrête encore, envoyer le journal.\n\nPartager le journal envoie ce qu’il faut pour un rapport de bug.</string>
+    <string name="title_stopped_restart">Relancer</string>
     <string name="picture_fine">L’image est correcte</string>
     <string name="driver_share_label">Importer comme pilote graphique</string>
     <string name="import_driver_link">Importer depuis un lien</string>
@@ -483,6 +504,7 @@
     <string name="driver_testing">Test de %1$s\u2026</string>
     <string name="driver_test_passed">%1$s a réussi le test sur ce téléphone et est utilisé.</string>
     <string name="driver_test_failed">Ce pilote a échoué au test sur ce téléphone et n’a pas été sélectionné :\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Le test de ce pilote ne s’est pas terminé sur ce téléphone, ce qui ne dit rien du pilote, et il n’a pas été sélectionné :\n\n%1$s\n\nTestez-le à nouveau ou utilisez-le quand même.</string>
     <string name="driver_use_anyway">Utiliser quand même</string>
     <string name="driver_status_good">A affiché le jeu sur ce téléphone</string>
     <string name="driver_status_ok">A réussi le test sur ce téléphone</string>
@@ -516,6 +538,12 @@
     <string name="stats_line">%1$.0f FPS   %2$d MB de textures   %3$d×%4$d</string>
     <string name="run_channel">Un jeu est en cours</string>
     <string name="run_working">En cours. Quitter l\'app ne ferme pas le jeu.</string>
+    <!-- drafted, not reviewed by a native speaker (see values/strings.xml) -->
+    <string name="run_held">En pause pendant votre absence. Ouvrez le jeu pour reprendre.</string>
+    <string name="run_kept_host">Votre partie continue pour les autres joueurs pendant votre absence. Elle se termine dans %1$d min.</string>
+    <string name="run_kept_guest">Vous restez dans la partie pendant votre absence. Vous la quittez dans %1$d min.</string>
+    <string name="run_ended">La partie est terminée : elle ne peut être maintenue que pour un temps limité pendant votre absence. Ouvrez le jeu pour reprendre.</string>
+    <string name="run_end_match">Terminer la partie</string>
     <string name="edit_pick_one">Touchez une commande pour la sélectionner. Faites-la glisser pour la déplacer, pincez pour la redimensionner.</string>
     <string name="edit_selected">%1$s — faites glisser pour déplacer, pincez pour redimensionner</string>
     <string name="edit_selected_fixed">%1$s — faites glisser pour déplacer</string>
@@ -559,6 +587,7 @@
     <string name="build_name_multiplayer">multijoueur</string>
     <string name="build_name_update">multijoueur avec votre mise à jour</string>
     <string name="build_update_missing">La mise à jour du titre n\'est plus dans le dossier des DLC : ajoutez-la à nouveau dans Ajouter des DLC.</string>
+    <string name="build_update_hint">Cette application a besoin de la mise à jour du titre %1$d (le fichier nommé %2$s). Si c\'est celle que vous avez ajoutée, copiez-la de nouveau depuis la console : un fichier abîmé ou coupé échoue de la même façon.</string>
     <string name="build_step_prepare">Extraction de la chaîne de compilation : %1$d fichiers sur %2$d</string>
     <string name="build_step_toolchain">Téléchargement du paquet d\'outils de compilation : %1$d sur %2$d MB</string>
     <string name="build_step_recompile">Recompilation : %1$s</string>
@@ -641,6 +670,8 @@
     <string name="setup_disc_incomplete">Ceci est %1$s, mais une partie du disque manque (le multijoueur). Choisissez le fichier .iso complet de votre disque.</string>
     <string name="setup_disc_version">Ceci est %1$s, mais son exécutable est en version %2$s et cette appli prend en charge la version %3$s (autre région, édition ou pressage du disque). Choisissez une image du disque pris en charge.</string>
     <string name="setup_disc_version_found">Ceci est %1$s, mais son exécutable est en version %2$s, que cette appli ne prend pas en charge (autre région, édition ou pressage du disque).</string>
+    <string name="setup_disc_version_newer">Ceci est %1$s, mais son exécutable est en version %2$s, une version plus récente que la version %3$s prise en charge par cette application. C\'est un pressage plus tardif ou une réédition du disque, ou une image qui contient déjà une mise à jour du titre. L\'application ne prend en charge que l\'édition %4$s pour laquelle elle a été faite, telle que pressée. Choisissez une image de ce disque.</string>
+    <string name="setup_disc_version_older">Ceci est %1$s, mais son exécutable est en version %2$s, une version plus ancienne que la version %3$s prise en charge par cette application (un pressage précoce). L\'application ne prend en charge que l\'édition %4$s pour laquelle elle a été faite. Choisissez une image de ce disque.</string>
     <string name="setup_disc_altered">Ceci est %1$s, mais %2$s n\'est pas celui du disque : le fichier a été modifié ou endommagé lors de la création de l\'image. Refaites le fichier .iso à partir de votre disque.</string>
     <string name="setup_disc_permission">Android n\'autorise plus cette appli à lire %1$s : l\'autorisation de le lire a été retirée. Choisissez à nouveau le fichier .iso.</string>
     <string name="setup_disc_unreadable">%1$s n\'a pas pu être lu jusqu\'au bout (%2$s). Le fichier est peut-être endommagé, ou la carte ou le disque où il se trouve est défaillant. Choisissez-le à nouveau, ou copiez-le d\'abord dans le stockage propre du téléphone.</string>
@@ -661,10 +692,12 @@
     <string name="disc_check_hashing">Comparaison de votre fichier .iso avec le disque pris en charge : %1$d %%</string>
     <string name="disc_check_same">Votre fichier .iso est identique au disque pris en charge (SHA-256 vérifié).</string>
     <string name="disc_check_differs">Votre fichier .iso a la taille du disque pris en charge, mais son contenu diffère (SHA-256) : il est peut-être endommagé, ou c\'est l\'image d\'un autre pressage. Si le jeu s\'arrête sur une erreur de lecture du disque, refaites le fichier .iso à partir de votre propre disque.</string>
+    <string name="wrong_disc_lead">Ce n\'est pas le disque pris en charge (%1$s). Utilisez votre copie de cette édition.</string>
+    <string name="wrong_disc_checking">La configuration compare encore votre fichier .iso au disque pris en charge (%1$s) : elle ne peut pas encore dire si c\'est la cause.</string>
     <string name="setup_build_heading">Créer le jeu</string>
     <string name="setup_build_heading_update">Recréer le jeu</string>
-    <string name="setup_build_sentence">L\'appli crée maintenant %1$s à partir de votre disque, ici sur cet appareil. La campagne et le multijoueur sont tous deux inclus. Cela prend généralement de 3 à 15 minutes. Si Android pose une question sur les notifications, autorisez-les : elles indiquent l\'avancement.</string>
-    <string name="setup_build_sentence_tools">L\'appli crée maintenant %1$s à partir de votre disque, ici sur cet appareil. La campagne et le multijoueur sont tous deux inclus. Cela prend généralement de 3 à 15 minutes.\n\nLa première fois, l\'appli télécharge ses outils de compilation (environ 45 MB) et Android pose trois questions. Notifications : appuyez sur Autoriser. Installation d\'applis inconnues : appuyez sur Paramètres, activez Autoriser cette source, puis revenez ici. Installer cette appli : appuyez sur Installer.</string>
+    <string name="setup_build_sentence">L\'appli crée maintenant %1$s à partir de votre disque, ici sur cet appareil. La campagne et le multijoueur sont tous deux inclus. Cela prend généralement de 3 à 15 minutes sur un téléphone récent, et de 10 à 41 sur un modèle plus lent comme le Skyth K56. Si Android pose une question sur les notifications, autorisez-les : elles indiquent l\'avancement.</string>
+    <string name="setup_build_sentence_tools">L\'appli crée maintenant %1$s à partir de votre disque, ici sur cet appareil. La campagne et le multijoueur sont tous deux inclus. Cela prend généralement de 3 à 15 minutes sur un téléphone récent, et de 10 à 41 sur un modèle plus lent comme le Skyth K56.\n\nLa première fois, l\'appli télécharge ses outils de compilation (environ 45 MB) et Android pose trois questions. Notifications : appuyez sur Autoriser. Installation d\'applis inconnues : appuyez sur Paramètres, activez Autoriser cette source, puis revenez ici. Installer cette appli : appuyez sur Installer.</string>
     <string name="setup_build_sentence_update">Cette mise à jour de l\'appli nécessite de recréer %1$s à partir de votre disque. Cela prend quelques minutes. Vos sauvegardes et paramètres sont conservés.</string>
     <string name="setup_build_begin">CRÉER LE JEU</string>
     <string name="setup_build_running">Création de %1$s à partir de votre disque : la campagne et le multijoueur.</string>
@@ -686,6 +719,13 @@
     <string name="setup_build_download">Impossible de télécharger les outils de compilation. Vérifiez votre connexion Internet, puis appuyez sur Réessayer.</string>
     <string name="setup_build_tools_refused">Les outils de compilation n\'ont pas été installés. Touchez Réessayer. Quand Android le demande, touchez Paramètres et activez Autoriser cette source si nécessaire, revenez ici, puis touchez Installer.</string>
     <string name="setup_retry">RÉESSAYER</string>
+    <string name="tools_stuck_title">Les outils de compilation ne sont pas installés</string>
+    <string name="tools_stuck_failed">Android n\'a pas installé les outils de compilation (%1$s). Sur certains téléphones, sa question d\'installation n\'apparaît jamais ou ne peut pas recevoir de réponse. Votre disque et vos fichiers n\'y sont pour rien.</string>
+    <string name="tools_stuck_unanswered">La question d\'Android sur l\'installation des outils de compilation attend votre réponse depuis un moment. Sur certains téléphones, elle n\'apparaît jamais ou ne peut pas recevoir de réponse. Votre disque et vos fichiers n\'y sont pour rien.</string>
+    <string name="tools_try_again">RÉESSAYER</string>
+    <string name="tools_open_install_settings">Ouvrir les réglages d\'installation</string>
+    <string name="tools_install_by_hand">Installer à la main</string>
+    <string name="tools_by_hand_steps">1. Appuyez sur Installer à la main : votre navigateur télécharge recomp-toolchain.apk.\n2. Ouvrez le fichier téléchargé et appuyez sur Installer, puis revenez ici : la compilation reprend toute seule.</string>
     <string name="setup_share_log">Partager le journal</string>
     <string name="build_notice_title">Création du jeu</string>
     <string name="build_done_notice">Le jeu est compilé. Touchez pour jouer.</string>
@@ -747,7 +787,8 @@
     <string name="hud_lan">Joueurs détectés sur le réseau local : %1$d</string>
     <string name="console_title">Commande console</string>
     <string name="console_run">Exécuter</string>
-    <string name="console_hint">ex. : god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">ex. : god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">ex. : cg_fov 85…</string>
     <string name="console_fov_wide">Vue large (85°)</string>
     <string name="console_fov_default">Vue par défaut (65°)</string>
     <string name="console_show_fps">Afficher les FPS</string>
@@ -774,4 +815,16 @@
     <string name="driver_rescue_keep">Garder le mien</string>
     <string name="status_disc_not_set">%1$s se joue depuis son fichier .iso, et aucun n\'est défini : le dossier du jeu ne contient que les exécutables, et le fichier .iso n\'a été trouvé ni à son ancien emplacement ni dans Download. Choisis-le à nouveau ; tes sauvegardes sont conservées.</string>
     <string name="choose_disc_image">Choisir le fichier .iso</string>
+    <string name="notice_preparing_graphics">Préparation des graphismes de ce niveau (première visite seulement)…</string>
+    <string name="driver_gate_title">Le pilote graphique de ce téléphone ne peut pas encore faire tourner le jeu</string>
+    <string name="driver_gate_message">L’app a dessiné une petite image de test avec le pilote graphique de ce téléphone, et le résultat est faux (%1$s).\n\nLe jeu afficherait très probablement un écran noir, ou une partie seulement de son image. C’est le pilote de la puce graphique du téléphone qui est en cause, pas quelque chose que vous avez fait (%2$s).\n\nTouchez Partager le journal et envoyez-le-nous, pour que le jeu puisse fonctionner sur cette puce. Vous pouvez quand même essayer le jeu tel quel.</string>
+    <string name="driver_gate_try">Essayer quand même</string>
+    <string name="driver_checking">Vérification du pilote graphique de ce téléphone…</string>
+    <string name="graphics_check_title">Ce téléphone ne peut pas faire tourner le jeu</string>
+    <string name="graphics_check_message">Aucun réglage ni aucun autre pilote graphique ne peut ajouter ce dont le moteur de rendu du jeu a besoin ici. Les jeux demandent un Snapdragon 865 ou mieux, ou un Mali-G57 ou plus récent.\n\nPuce graphique : %1$s\nPilote : %2$s\nManquant : %3$s\n\nSi vous pensez que c\'est une erreur, appuyez sur Continuer quand même.</string>
+    <string name="graphics_check_continue">Continuer quand même</string>
+    <string name="device_lost_message">Le pilote %1$s a perdu la puce graphique.\nChoisissez un autre pilote, ou celui du téléphone : Aide et réglages › Pilote graphique.\n\nLe jeu s’est fermé parce que le pilote a réinitialisé la puce pendant que le jeu dessinait, et rien de ce qui lui a été envoyé ensuite n’a pu se terminer. Ce n’est pas le pilote du téléphone ; un autre peut se comporter autrement.</string>
+    <string name="device_lost_message_own">Le jeu s’est fermé parce que le pilote graphique a perdu la puce graphique : le pilote l’a réinitialisée pendant que le jeu dessinait, et rien de ce qui lui a été envoyé ensuite n’a pu se terminer.\n\nLe pilote utilisé était celui du téléphone.</string>
+    <string name="driver_status_lost">A perdu la puce graphique dans une partie sur ce téléphone</string>
+    <string name="driver_status_lost_times">A perdu la puce graphique dans une partie sur ce téléphone (×%1$d)</string>
 </resources>
