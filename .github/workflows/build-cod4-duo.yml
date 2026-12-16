@@ -74,4 +74,4 @@ jobs:
         with:
           name: cod4-recomp-duo-apk
           path: ${{ runner.temp }}/cod4-recomp-duo.apk
-          retention-days: 14
+          retention-days: 3
